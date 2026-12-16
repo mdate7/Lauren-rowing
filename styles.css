@@ -225,3 +225,26 @@ a { color: var(--accent); }
 .imp-flag { font-size: 12px; font-weight: 600; color: var(--flag); }
 .imp-unread { font-size: 14px; color: var(--muted); border: 1px dashed var(--rope); border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; }
 .btn:disabled { opacity: 0.5; }
+
+/* Power curve */
+.pc-key { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin-top: 4px; }
+.pc-key span { display: inline-flex; align-items: center; gap: 6px; }
+.pc-key i { display: inline-block; }
+.k-now { width: 16px; height: 3px; background: var(--accent); }
+.k-last { width: 16px; border-top: 2px dashed var(--muted); }
+.k-pb { width: 9px; height: 9px; border-radius: 50%; background: var(--flag); }
+.pc-head, .pc-row { display: grid; grid-template-columns: 52px minmax(0, 1fr) 40px 56px; gap: 8px; align-items: center; }
+.pc-head { font-family: var(--cond); font-weight: 600; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); padding: 0 2px 6px; border-bottom: 1px solid var(--line); margin-top: 12px; }
+.pc-head span:nth-child(n+3), .pc-row .n { text-align: right; }
+.pc-row { padding: 9px 2px; border-bottom: 1px solid #16283F; font-size: 14px; }
+.pc-row:last-child { border-bottom: 0; }
+.pc-l { font-family: var(--cond); font-weight: 600; font-size: 17px; }
+.pc-row .n { font-family: var(--cond); font-weight: 600; font-size: 17px; }
+.pc-row .up { color: var(--accent); }
+.pc-row .down { color: var(--buoy); }
+
+/* Test modes */
+.mode-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: rgba(142, 197, 255, 0.14); border: 1px solid #8EC5FF; border-radius: 12px; padding: 8px 8px 8px 12px; margin-bottom: 10px; font-size: 14px; }
+.mode-banner button { background: #8EC5FF; color: var(--bg); border: 0; border-radius: 8px; min-height: 40px; padding: 0 14px; font-weight: 600; font-size: 14px; flex-shrink: 0; }
+.mode-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.mode-btns .chip { min-height: 44px; }
