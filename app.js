@@ -11,6 +11,8 @@
   try { mode = localStorage.getItem(MODE_KEY) || 'real'; } catch (e) { /* no storage */ }
   if (!['real', 'empty', 'sample'].includes(mode)) mode = 'real';
   const storeKey = () => (mode === 'real' ? KEY : KEY + '-' + mode);
+  // Starting prep checklist for a new seat race.
+  const DEFAULT_CHECKS = ['Race-pace pieces in the boat class', 'Agree the start and race plan with partner', 'Check rigging: height, spread, pitch', 'Watch video of the last outing', 'Easy session the day before', 'Kit, water and food packed', 'Early night'];
   const SESSION_TYPES = ['Water', 'Erg', 'Weights', 'Cross-training', 'Rest', 'Other'];
   // Test pieces: distance tests have a fixed distance, time tests a fixed time.
   const TESTS = [
@@ -52,14 +54,14 @@
   let data; // loaded once the helpers below exist
 
   function emptyData() {
-    return { version: 1, name: '', sessions: [], ergs: [], races: [], lastBackup: null, hasSample: false, racesSeeded: true, levelsSeeded: true, curveSeeded: true };
+    return { version: 1, name: '', sessions: [], ergs: [], races: [], seatRaces: [], lastBackup: null, hasSample: false, racesSeeded: true, levelsSeeded: true, curveSeeded: true, seatSeeded: true };
   }
 
   function load() {
     try {
       const raw = localStorage.getItem(storeKey());
       if (raw) {
-        const d = Object.assign(emptyData(), { racesSeeded: false, levelsSeeded: false, curveSeeded: false }, JSON.parse(raw));
+        const d = Object.assign(emptyData(), { racesSeeded: false, levelsSeeded: false, curveSeeded: false, seatSeeded: false }, JSON.parse(raw));
         // Phones that already had the app before races existed get sample races too, if they still show sample data.
         if (!d.racesSeeded) { if (d.hasSample) d.races = d.races.concat(sampleRaces()); d.racesSeeded = true; }
         // Sample weeks saved before levels existed get the sample week's levels too.
@@ -75,6 +77,8 @@
           }
           d.curveSeeded = true;
         }
+        if (!Array.isArray(d.seatRaces)) d.seatRaces = [];
+        if (!d.seatSeeded) { if (d.hasSample) d.seatRaces = d.seatRaces.concat(sampleSeatRaces()); d.seatSeeded = true; }
         return d;
       }
     } catch (e) { /* fall through to a fresh start */ }
@@ -227,6 +231,7 @@
       e(2, '2 × 6k UT1', '', 12000, 2793, 20)
     ];
     d.races = sampleRaces();
+    d.seatRaces = sampleSeatRaces();
     d.hasSample = true;
   }
 
@@ -259,6 +264,7 @@
     data.sessions = data.sessions.filter((s) => !s.sample);
     data.ergs = data.ergs.filter((e) => !e.sample);
     data.races = data.races.filter((x) => !x.sample);
+    data.seatRaces = data.seatRaces.filter((x) => !x.sample);
     data.hasSample = false;
     save();
     render();
@@ -277,6 +283,8 @@
     if (h.startsWith('#/ergo')) return 'ergo';
     if (h.startsWith('#/races')) return 'races';
     if (h.startsWith('#/race/')) return 'race';
+    if (h.startsWith('#/seat/')) return 'seat';
+    if (h.startsWith('#/seat')) return 'seats';
     return 'home';
   }
 
@@ -286,15 +294,17 @@
     else if (r === 'ergo') app.innerHTML = renderErgo();
     else if (r === 'races') app.innerHTML = renderRaces();
     else if (r === 'race') app.innerHTML = renderRace(decodeURIComponent(location.hash.slice(7)));
+    else if (r === 'seats') app.innerHTML = renderSeatList();
+    else if (r === 'seat') app.innerHTML = renderSeat(decodeURIComponent(location.hash.slice(7)));
     else app.innerHTML = renderHome();
     if (mode !== 'real') app.insertAdjacentHTML('afterbegin', modeBanner());
-    const titles = { week: 'Week', ergo: 'Ergo', races: 'Races', race: 'Race' };
+    const titles = { week: 'Week', ergo: 'Ergo', races: 'Races', race: 'Race', seats: 'Seat racing', seat: 'Seat race' };
     document.title = titles[r] ? titles[r] + ' · Rowing' : 'Rowing';
   }
 
   window.addEventListener('hashchange', () => { weekOffset = 0; render(); window.scrollTo(0, 0); });
 
-  const sampleBanner = () => data.hasSample && (data.sessions.some((s) => s.sample) || data.ergs.some((e) => e.sample) || data.races.some((x) => x.sample))
+  const sampleBanner = () => data.hasSample && (data.sessions.some((s) => s.sample) || data.ergs.some((e) => e.sample) || data.races.some((x) => x.sample) || data.seatRaces.some((x) => x.sample))
     ? '<div class="sample-banner"><span>You\'re looking at <b>sample data</b>.</span><button type="button" data-action="clear-sample">Clear it</button></div>'
     : '';
   const samplePill = () => data.hasSample ? '<span class="sample-pill">SAMPLE DATA</span>' : '';
@@ -311,7 +321,7 @@
     return '<header class="hero">' + WAVE_SVG +
       '<div class="topbar"><span class="caps muted">' + esc(longDate(t)) + '</span>' + samplePill() + '</div>' +
       '<h1>' + greet + '</h1><div class="sub">' + sub + '</div></header>' +
-      sampleBanner() + nextUpCard() + weekCard() + ergoCard() + raceCard() + comingSoonCards() + backupCard() +
+      sampleBanner() + nextUpCard() + weekCard() + ergoCard() + raceCard() + seatCard() + backupCard() +
       '<div class="footer-links"><button type="button" data-action="settings">Settings</button></div>';
   }
 
@@ -382,10 +392,6 @@
     const xy = pts.map((e, i) => [6 + ((parseISO(e.date).getTime() - t0) / tspan) * 118, 8 + ((splits[i] - min) / span) * 40]);
     const last = xy[xy.length - 1];
     return '<svg width="130" height="56" viewBox="0 0 130 56" role="img" aria-label="2k split trend"><polyline points="' + xy.map((p) => p.join(',')).join(' ') + '" fill="none" stroke="#3FD0C9" stroke-width="2" stroke-linejoin="round"/><circle cx="' + last[0] + '" cy="' + last[1] + '" r="5" fill="#FFC857"/></svg>';
-  }
-
-  function comingSoonCards() {
-    return '<section class="card placeholder"><div class="caps muted">Seat racing</div><div class="muted" style="font-size:14px;margin-top:6px">Prep checklist and results are coming soon.</div></section>';
   }
 
   function backupCard() {
@@ -712,6 +718,148 @@
       '<div class="row-btns"><button class="btn btn-ghost" type="button" data-action="edit-race" data-id="' + x.id + '">Edit race</button></div>';
   }
 
+  // ---------- Seat racing ----------
+  // A seat race: crews race a piece, two rowers swap boats, and they race again. Her "swing" over the rower she
+  // swapped with is the margins added up: positive means she moved the boat more.
+  const seatSorted = () => data.seatRaces.slice().sort((a, b) => a.date.localeCompare(b.date));
+  const upcomingSeat = () => seatSorted().filter((x) => daysUntil(x.date) >= 0);
+  const pastSeat = () => seatSorted().filter((x) => daysUntil(x.date) < 0).reverse();
+  const pieceMargin = (p) => (p.myTime && p.oppTime ? p.oppTime - p.myTime : null);
+  function netMargin(x) {
+    const m = x.pieces.map(pieceMargin).filter((v) => v !== null);
+    return m.length ? m.reduce((a, b) => a + b, 0) : null;
+  }
+  const fmtMargin = (m) => (m > 0 ? '+' : m < 0 ? '−' : '') + Math.abs(m).toFixed(1) + ' s';
+  const seatTitle = (x) => [x.boat ? boatById(x.boat).id + ' seat race' : 'Seat race', x.format].filter(Boolean).join(' · ');
+
+  function sampleSeatRaces() {
+    const on = (n) => iso(addDays(today(), n));
+    const ck = (texts, doneCount) => texts.map((t, i) => ({ id: uid(), text: t, done: i < doneCount }));
+    return [
+      { id: uid(), date: on(30), boat: '2-', format: '2 × 1500m', stakes: 'Two seats in the first 8+', goals: ['Hold 1:52 /500m on the water', 'Rate 32–34 to the line', 'Net margin +1.5 s'], checks: ck(DEFAULT_CHECKS, 3), pieces: [], notes: '', sample: true },
+      { id: uid(), date: on(-26), boat: '2-', format: '2 × 1500m', stakes: 'Seat in the second 8+', goals: ['Strong first 250', 'Stay long at the finish'], checks: ck(DEFAULT_CHECKS, 7),
+        pieces: [{ myCrew: 'Me + Sample B', oppCrew: 'Sample C + D', myTime: 341.2, oppTime: 343.0 }, { myCrew: 'Me + Sample D', oppCrew: 'Sample C + B', myTime: 342.4, oppTime: 343.0 }],
+        notes: 'Swapped boats with Sample C after piece 1.', sample: true }
+    ];
+  }
+
+  function seatCard() {
+    const x = upcomingSeat()[0];
+    if (!x) {
+      const last = pastSeat()[0], m = last ? netMargin(last) : null;
+      return '<a class="card" href="#/seat"><div class="card-head"><h2>Seat racing</h2><span class="more">Open ›</span></div>' +
+        '<div class="muted" style="font-size:14px;margin-top:6px">' + (last ? 'Last: ' + esc(shortDate(parseISO(last.date))) + (m !== null ? ' · net ' + fmtMargin(m) : '') : 'Plan a seat race: prep checklist, goals and results.') + '</div></a>';
+    }
+    const c = countdown(x), done = x.checks.filter((k) => k.done).length;
+    return '<a class="card" href="#/seat/' + encodeURIComponent(x.id) + '"><div class="card-head"><h2>Next seat race</h2><span class="more">Prep ›</span></div>' +
+      '<div class="race-next"><div class="cd"><div class="cd-num">' + c.num + '</div><div class="cd-unit">' + c.unit + '</div></div>' +
+      '<div style="min-width:0"><div class="next-title" style="margin:0">' + esc(dayName(parseISO(x.date)) + ' ' + shortDate(parseISO(x.date))) + '</div>' +
+      '<div class="muted" style="font-size:14px">' + esc(seatTitle(x)) + '</div>' +
+      (x.checks.length ? '<div class="boat-line">Prep ' + done + ' of ' + x.checks.length + ' done</div>' : '') + '</div></div></a>';
+  }
+
+  function renderSeatList() {
+    const up = upcomingSeat(), past = pastSeat();
+    const row = (x) => {
+      const m = netMargin(x), n = daysUntil(x.date);
+      return '<a class="race-row" href="#/seat/' + encodeURIComponent(x.id) + '"><div style="flex:1;min-width:0"><div class="t">' + esc(dayName(parseISO(x.date)) + ' ' + shortDate(parseISO(x.date))) + '</div>' +
+        '<div class="m">' + esc([seatTitle(x), x.stakes].filter(Boolean).join(' · ')) + '</div></div>' +
+        '<div class="race-time">' + (n >= 0 ? countdown(x).num + '<div class="m">' + countdown(x).unit.toLowerCase() + '</div>' : (m !== null ? fmtMargin(m) + '<div class="m">net</div>' : '–')) + '</div></a>';
+    };
+    return '<header class="hero">' + WAVE_SVG +
+      '<div class="topbar"><a class="back" href="#/">‹ HOME</a>' + samplePill() + '</div>' +
+      '<h1>Seat racing</h1><div class="sub">Prep, goals and results by pairing</div></header>' +
+      '<section class="card"><div class="card-head"><h2>Coming up</h2></div>' + (up.length ? up.map(row).join('') : '<p class="muted" style="margin:8px 0 0">None planned.</p>') + '</section>' +
+      (past.length ? '<section class="card"><div class="card-head"><h2>Results</h2></div>' + past.map(row).join('') + '</section>' : '') +
+      '<div class="row-btns"><button class="btn btn-primary" type="button" data-action="add-seat">Add a seat race</button></div>';
+  }
+
+  function renderSeat(id) {
+    const x = data.seatRaces.find((r) => r.id === id);
+    if (!x) return '<header class="hero"><div class="topbar"><a class="back" href="#/seat">‹ SEAT RACING</a></div><h1>Not found</h1><div class="sub">This seat race may have been deleted.</div></header>';
+    const n = daysUntil(x.date), c = countdown(x);
+    const done = x.checks.filter((k) => k.done).length;
+    const top = '<section class="card"><div class="race-next">' + (n >= 0 ? '<div class="cd"><div class="cd-num">' + c.num + '</div><div class="cd-unit">' + c.unit + '</div></div>' : '') +
+      '<div style="min-width:0"><div class="stat-label">' + esc(seatTitle(x)) + '</div><div class="stat-val">' + esc(longDate(parseISO(x.date))) + '</div>' +
+      (x.stakes ? '<div class="muted" style="font-size:14px">For: ' + esc(x.stakes) + '</div>' : '') + '</div></div></section>';
+    const goals = x.goals.filter(Boolean).length ? '<section class="card"><div class="card-head"><h2>Goals</h2></div><ul class="goals">' + x.goals.filter(Boolean).map((g) => '<li>' + esc(g) + '</li>').join('') + '</ul></section>' : '';
+    const checks = '<section class="card"><div class="card-head"><h2>Prep checklist</h2><span class="more">' + done + ' of ' + x.checks.length + '</span></div>' +
+      x.checks.map((k) => '<button class="check-row' + (k.done ? ' on' : '') + '" type="button" data-action="seat-check" data-id="' + x.id + '" data-k="' + k.id + '" aria-pressed="' + !!k.done + '"><span class="box">' + CHECK_SVG + '</span><span>' + esc(k.text) + '</span></button>').join('') +
+      '<form class="add-check" data-seat="' + x.id + '"><input name="text" placeholder="Add to the checklist" aria-label="Add to the checklist" maxlength="120"><button class="btn btn-ghost btn-small" type="submit">Add</button></form></section>';
+    const scored = x.pieces.filter((p) => pieceMargin(p) !== null);
+    const results = '<section class="card"><div class="card-head"><h2>Results</h2>' + (x.pieces.length ? '<span class="more">' + x.pieces.length + ' piece' + (x.pieces.length === 1 ? '' : 's') + '</span>' : '') + '</div>' +
+      (x.pieces.length ? x.pieces.map((p, i) => {
+        const m = pieceMargin(p);
+        const bar = (t) => (t ? Math.max(20, 100 - (t - Math.min(p.myTime || t, p.oppTime || t)) * 8) : 0);
+        return '<div class="sr-piece"><button class="sr-edit" type="button" data-action="edit-seat-piece" data-id="' + x.id + '" data-k="' + i + '">Piece ' + (i + 1) + ' · edit</button>' +
+          '<div class="sr-line mine"><span class="who">' + esc(p.myCrew || 'Her boat') + '</span><span class="bar"><i style="width:' + bar(p.myTime) + '%"></i></span><span class="tm">' + (p.myTime ? fmtTime(p.myTime) : '–') + '</span></div>' +
+          '<div class="sr-line"><span class="who">' + esc(p.oppCrew || 'Other boat') + '</span><span class="bar"><i style="width:' + bar(p.oppTime) + '%"></i></span><span class="tm">' + (p.oppTime ? fmtTime(p.oppTime) : '–') + '</span></div>' +
+          (m !== null ? '<div class="sr-m ' + (m >= 0 ? 'up' : 'down') + '">' + (m > 0 ? 'Won by ' : m < 0 ? 'Lost by ' : 'Dead heat') + (m ? Math.abs(m).toFixed(1) + ' s' : '') + '</div>' : '') + '</div>';
+      }).join('') + (scored.length ? '<div class="sr-net"><span>Net margin' + (scored.length > 1 ? ' (swing)' : '') + '</span><span class="big-m">' + fmtMargin(netMargin(x)) + '</span></div><div class="hint">Her margins added up across pieces. Positive means she moved the boat more.</div>' : '')
+      : '<p class="muted" style="margin:8px 0 0">No pieces yet. Add each piece\'s crews and times after the seat race.</p>') +
+      '<div class="row-btns"><button class="btn btn-ghost btn-small" style="flex:1" type="button" data-action="add-seat-piece" data-id="' + x.id + '">Add a piece result</button></div></section>';
+    return '<header class="hero">' + WAVE_SVG +
+      '<div class="topbar"><a class="back" href="#/seat">‹ SEAT RACING</a>' + (x.sample ? samplePill() : '') + '</div>' +
+      '<h1>Seat race</h1><div class="sub">' + esc(raceDate(x)) + '</div></header>' + top + goals + (n >= 0 ? checks + results : results + checks) +
+      (x.notes ? '<section class="card"><div class="card-head"><h2>Notes</h2></div><p style="margin:8px 0 0;white-space:pre-wrap">' + esc(x.notes) + '</p></section>' : '') +
+      '<div class="row-btns"><button class="btn btn-ghost" type="button" data-action="edit-seat" data-id="' + x.id + '">Edit seat race</button></div>';
+  }
+
+  function seatForm(x) {
+    const isNew = !x;
+    x = x || { date: iso(addDays(today(), 14)), boat: '2-', format: '', stakes: '', goals: ['', '', ''], checks: DEFAULT_CHECKS.map((t) => ({ id: uid(), text: t, done: false })), pieces: [], notes: '' };
+    const goals = [0, 1, 2].map((i) => x.goals[i] || '');
+    openSheet('<form id="seat-form" novalidate><h2>' + (isNew ? 'Add seat race' : 'Edit seat race') + '</h2>' +
+      '<div class="field-row"><div class="field"><label for="st-date">Date</label><input id="st-date" name="date" type="date" required value="' + esc(x.date) + '"></div>' +
+      '<div class="field"><label for="st-boat">Boat</label><select id="st-boat" name="boat">' + BOATS.map((b) => '<option value="' + b.id + '"' + (b.id === x.boat ? ' selected' : '') + '>' + b.id + ' ' + b.label + '</option>').join('') + '</select></div></div>' +
+      '<div class="field"><label for="st-format">Format</label><input id="st-format" name="format" placeholder="e.g. 2 × 1500m" value="' + esc(x.format) + '"></div>' +
+      '<div class="field"><label for="st-stakes">What it\'s for</label><input id="st-stakes" name="stakes" placeholder="e.g. two seats in the first 8+" value="' + esc(x.stakes) + '"></div>' +
+      '<div class="flabel" style="margin-bottom:4px">Goals</div>' + goals.map((g, i) => '<div class="field" style="margin-bottom:8px"><input name="goal' + i + '" aria-label="Goal ' + (i + 1) + '" placeholder="' + ['e.g. hold 1:52 /500m', 'e.g. rate 32–34 to the line', 'e.g. net margin +1.5 s'][i] + '" value="' + esc(g) + '"></div>').join('') +
+      '<div class="field"><label for="st-notes">Notes</label><textarea id="st-notes" name="notes">' + esc(x.notes) + '</textarea></div>' +
+      (isNew ? '<p class="hint" style="margin:-4px 0 12px">Starts with a standard prep checklist you can tick off and add to.</p>' : '') +
+      '<p class="error" id="st-error" hidden></p>' +
+      '<div class="row-btns"><button class="btn btn-ghost" type="button" data-action="close-sheet">Cancel</button><button class="btn btn-primary" type="submit">Save</button></div>' +
+      (isNew ? '' : '<div class="row-btns"><button class="btn btn-danger" type="button" data-action="delete-seat" data-id="' + x.id + '">Delete seat race</button></div>') + '</form>', (root) => {
+      const f = $('#seat-form', root);
+      f.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(f), date = String(fd.get('date') || '');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { const e = $('#st-error', root); e.textContent = 'Pick a date.'; e.hidden = false; return; }
+        const rec = { date, boat: String(fd.get('boat')), format: String(fd.get('format') || '').trim(), stakes: String(fd.get('stakes') || '').trim(),
+          goals: [0, 1, 2].map((i) => String(fd.get('goal' + i) || '').trim()), notes: String(fd.get('notes') || '').trim() };
+        let id;
+        if (isNew) { id = uid(); data.seatRaces.push(Object.assign({ id, checks: x.checks, pieces: [] }, rec)); }
+        else { id = x.id; Object.assign(data.seatRaces.find((r) => r.id === x.id), rec, { sample: false }); }
+        save(); closeSheet(); location.hash = '#/seat/' + encodeURIComponent(id); render(); toast('Seat race saved');
+      });
+    });
+  }
+
+  function seatPieceForm(x, idx) {
+    const p = x.pieces[idx] || { myCrew: '', oppCrew: '', myTime: '', oppTime: '' };
+    const isNew = idx === undefined;
+    openSheet('<form id="sp-form" novalidate><h2>' + (isNew ? 'Piece ' + (x.pieces.length + 1) : 'Edit piece') + '</h2>' +
+      '<div class="field"><label for="sp-my">Her boat</label><input id="sp-my" name="myCrew" placeholder="e.g. Me + Rower B" value="' + esc(p.myCrew) + '"></div>' +
+      '<div class="field"><label for="sp-mt">Her boat\'s time</label><input id="sp-mt" name="myTime" inputmode="decimal" placeholder="m:ss.t, e.g. 5:41.2" value="' + (p.myTime ? fmtTime(p.myTime) : '') + '"></div>' +
+      '<div class="field"><label for="sp-op">Other boat</label><input id="sp-op" name="oppCrew" placeholder="e.g. Rower C + Rower D" value="' + esc(p.oppCrew) + '"></div>' +
+      '<div class="field"><label for="sp-ot">Other boat\'s time</label><input id="sp-ot" name="oppTime" inputmode="decimal" placeholder="m:ss.t" value="' + (p.oppTime ? fmtTime(p.oppTime) : '') + '"></div>' +
+      '<p class="hint" id="sp-prev" style="margin:-4px 0 12px"></p><p class="error" id="sp-error" hidden></p>' +
+      '<div class="row-btns"><button class="btn btn-ghost" type="button" data-action="close-sheet">Cancel</button><button class="btn btn-primary" type="submit">Save</button></div>' +
+      (isNew ? '' : '<div class="row-btns"><button class="btn btn-danger" type="button" data-action="delete-seat-piece" data-id="' + x.id + '" data-k="' + idx + '">Delete piece</button></div>') + '</form>', (root) => {
+      const f = $('#sp-form', root), prev = $('#sp-prev', root);
+      const show = () => { const a = parseTime(f.myTime.value), b = parseTime(f.oppTime.value); prev.textContent = a && b ? (b - a > 0 ? 'Won by ' : b - a < 0 ? 'Lost by ' : 'Dead heat ') + (b !== a ? Math.abs(b - a).toFixed(1) + ' s' : '') : ''; };
+      f.myTime.addEventListener('input', show); f.oppTime.addEventListener('input', show); show();
+      f.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const mt = f.myTime.value.trim() ? parseTime(f.myTime.value) : '', ot = f.oppTime.value.trim() ? parseTime(f.oppTime.value) : '';
+        if (mt === null || ot === null || Number.isNaN(mt) || Number.isNaN(ot)) { const e = $('#sp-error', root); e.textContent = 'Times look like 5:41.2'; e.hidden = false; return; }
+        const rec = { myCrew: f.myCrew.value.trim(), oppCrew: f.oppCrew.value.trim(), myTime: mt || '', oppTime: ot || '' };
+        if (isNew) x.pieces.push(rec); else x.pieces[idx] = rec;
+        x.sample = false; save(); closeSheet(); render(); toast('Piece saved');
+      });
+    });
+  }
+
   // ---------- Sheets (forms) ----------
   function openSheet(html, onReady) {
     sheet.innerHTML = html;
@@ -727,6 +875,7 @@
       '<button class="menu-btn" type="button" data-action="import-plan"><div><div class="t">Coach\'s plan</div><div class="m">Paste a week from a message or email and it fills in the sessions.</div></div></button>' +
       '<button class="menu-btn" type="button" data-action="add-session"><div><div class="t">Training session</div><div class="m">Add something from the coach\'s plan.</div></div></button>' +
       '<button class="menu-btn" type="button" data-action="add-race"><div><div class="t">Race</div><div class="m">An upcoming race, or a result with time and crew.</div></div></button>' +
+      '<button class="menu-btn" type="button" data-action="add-seat"><div><div class="t">Seat race</div><div class="m">Plan one with goals and a prep checklist, or add results.</div></div></button>' +
       '<button class="btn btn-ghost" style="width:100%" type="button" data-action="close-sheet">Cancel</button></div>');
   }
 
@@ -982,7 +1131,8 @@
       const d = parsed && parsed.app === 'rowing-training-log' ? parsed.data : null;
       if (!d || !Array.isArray(d.sessions) || !Array.isArray(d.ergs)) throw new Error('bad');
       if (!Array.isArray(d.races)) d.races = [];
-      d.racesSeeded = true;
+      if (!Array.isArray(d.seatRaces)) d.seatRaces = [];
+      d.racesSeeded = true; d.levelsSeeded = true; d.curveSeeded = true; d.seatSeeded = true;
       const n = d.sessions.length + ' sessions, ' + d.ergs.length + ' ergo pieces and ' + d.races.length + ' races';
       if (!confirm('Replace what\'s on this phone with the backup (' + n + ')?')) return;
       data = Object.assign(emptyData(), d);
@@ -1198,7 +1348,7 @@
       case 'clear-sample': closeSheet(); clearSample(); break;
       case 'load-sample': {
         const tmp = emptyData(); addSampleData(tmp);
-        data.sessions = data.sessions.concat(tmp.sessions); data.ergs = data.ergs.concat(tmp.ergs); data.races = data.races.concat(tmp.races); data.hasSample = true;
+        data.sessions = data.sessions.concat(tmp.sessions); data.ergs = data.ergs.concat(tmp.ergs); data.races = data.races.concat(tmp.races); data.seatRaces = data.seatRaces.concat(tmp.seatRaces); data.hasSample = true;
         save(); closeSheet(); render(); toast('Sample data added');
         break;
       }
@@ -1211,12 +1361,40 @@
         if (confirm('Delete this race?')) { data.races = data.races.filter((x) => x.id !== id); save(); closeSheet(); location.hash = '#/races'; render(); toast('Deleted'); }
         break;
       case 'settings': settingsSheet(); break;
+      case 'add-seat': seatForm(null); break;
+      case 'edit-seat': seatForm(data.seatRaces.find((x) => x.id === id)); break;
+      case 'delete-seat':
+        if (confirm('Delete this seat race?')) { data.seatRaces = data.seatRaces.filter((x) => x.id !== id); save(); closeSheet(); location.hash = '#/seat'; render(); toast('Deleted'); }
+        break;
+      case 'seat-check': {
+        const x = data.seatRaces.find((r) => r.id === id), k = x && x.checks.find((c) => c.id === el.dataset.k);
+        if (k) { k.done = !k.done; save(); render(); }
+        break;
+      }
+      case 'add-seat-piece': { const x = data.seatRaces.find((r) => r.id === id); if (x) seatPieceForm(x); break; }
+      case 'edit-seat-piece': { const x = data.seatRaces.find((r) => r.id === id); if (x) seatPieceForm(x, Number(el.dataset.k)); break; }
+      case 'delete-seat-piece': {
+        const x = data.seatRaces.find((r) => r.id === id);
+        if (x && confirm('Delete this piece?')) { x.pieces.splice(Number(el.dataset.k), 1); save(); closeSheet(); render(); toast('Deleted'); }
+        break;
+      }
       case 'mode-real': setMode('real'); break;
       case 'mode-empty': setMode('empty'); break;
       case 'mode-sample': setMode('sample'); break;
       case 'backup': backup(); break;
       case 'restore': restoreInput.click(); break;
     }
+  });
+
+  // Adding to a seat race checklist
+  document.addEventListener('submit', (ev) => {
+    const f = ev.target.closest('form.add-check');
+    if (!f) return;
+    ev.preventDefault();
+    const text = f.text.value.trim(), x = data.seatRaces.find((r) => r.id === f.dataset.seat);
+    if (!text || !x) return;
+    x.checks.push({ id: uid(), text, done: false }); save(); render();
+    const again = $('form.add-check input'); if (again) again.focus();
   });
 
   // Re-render at midnight-ish when the app is reopened so "today" stays right.

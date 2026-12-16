@@ -248,3 +248,27 @@ a { color: var(--accent); }
 .mode-banner button { background: #8EC5FF; color: var(--bg); border: 0; border-radius: 8px; min-height: 40px; padding: 0 14px; font-weight: 600; font-size: 14px; flex-shrink: 0; }
 .mode-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .mode-btns .chip { min-height: 44px; }
+
+/* Seat racing */
+.goals { margin: 8px 0 0; padding-left: 20px; }
+.goals li { margin: 4px 0; font-size: 16px; }
+.check-row { width: 100%; display: flex; align-items: center; gap: 12px; min-height: 48px; background: none; border: 0; border-bottom: 1px solid #16283F; padding: 6px 0; text-align: left; font-size: 15px; }
+.check-row .box { width: 26px; height: 26px; flex-shrink: 0; border-radius: 7px; border: 2px solid var(--rope); display: inline-flex; align-items: center; justify-content: center; color: transparent; }
+.check-row.on .box { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.check-row.on > span:last-child { color: var(--muted); text-decoration: line-through; }
+.add-check { display: flex; gap: 8px; margin-top: 10px; }
+.add-check input { flex: 1; min-width: 0; min-height: 44px; border-radius: 10px; border: 1px solid var(--rope); background: var(--bg); padding: 8px 12px; font-size: 16px; }
+.sr-piece { padding: 10px 0; border-bottom: 1px solid #16283F; }
+.sr-edit { background: none; border: 0; padding: 0; min-height: 32px; font-size: 13px; color: var(--muted); }
+.sr-line { display: grid; grid-template-columns: minmax(0, 9em) minmax(0, 1fr) 56px; gap: 8px; align-items: center; margin-top: 4px; font-size: 14px; color: var(--muted); }
+.sr-line.mine { color: var(--text); font-weight: 600; }
+.sr-line .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sr-line .bar { height: 18px; background: var(--bg); border-radius: 4px; overflow: hidden; }
+.sr-line .bar i { display: block; height: 100%; border-radius: 4px; background: var(--rope); }
+.sr-line.mine .bar i { background: var(--accent); }
+.sr-line .tm { text-align: right; font-family: var(--cond); font-weight: 600; font-size: 16px; }
+.sr-m { font-family: var(--cond); font-weight: 600; font-size: 16px; margin-top: 4px; }
+.sr-m.up { color: var(--accent); }
+.sr-m.down { color: var(--buoy); }
+.sr-net { display: flex; justify-content: space-between; align-items: baseline; margin-top: 10px; }
+.big-m { font-family: var(--cond); font-weight: 700; font-size: 32px; color: var(--flag); }
