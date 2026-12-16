@@ -303,7 +303,7 @@
     if (!s) {
       return '<section class="card"><div class="caps" style="color:var(--accent)">Next up</div>' +
         '<div class="next-title">Nothing planned</div><div class="muted">Add sessions from the coach\'s plan to see them here.</div>' +
-        '<div class="row-btns"><button class="btn btn-primary" type="button" data-action="add-session">Add a session</button></div></section>';
+        '<div class="row-btns"><button class="btn btn-primary" type="button" data-action="import-plan">Paste coach\'s plan</button><button class="btn btn-ghost" type="button" data-action="add-session">Add one</button></div></section>';
     }
     const d = parseISO(s.date);
     const when = s.date === iso(today()) ? 'Today' : (s.date === iso(addDays(today(), 1)) ? 'Tomorrow' : dayName(d) + ' ' + shortDate(d));
@@ -408,6 +408,7 @@
       '<div class="week-nav"><button class="icon-btn" type="button" data-action="week-prev" aria-label="Previous week">‹</button>' +
       (weekOffset ? '<button class="add-link" type="button" data-action="week-now">Back to this week</button>' : '<span></span>') +
       '<button class="icon-btn" type="button" data-action="week-next" aria-label="Next week">›</button></div></header>' +
+      '<div class="row-btns"><button class="btn btn-ghost btn-small" style="flex:1" type="button" data-action="import-plan">Paste coach\'s plan</button></div>' +
       levelsCard() + '<div style="margin-top:18px">' + list + '</div>' + mixCard(all);
   }
 
@@ -651,6 +652,7 @@
   function logMenu() {
     openSheet('<div class="sheet-body"><h2>Log</h2>' +
       '<button class="menu-btn" type="button" data-action="add-erg"><div><div class="t">Ergo piece</div><div class="m">Time, distance and rate. Split and watts are worked out for you.</div></div></button>' +
+      '<button class="menu-btn" type="button" data-action="import-plan"><div><div class="t">Coach\'s plan</div><div class="m">Paste a week from a message or email and it fills in the sessions.</div></div></button>' +
       '<button class="menu-btn" type="button" data-action="add-session"><div><div class="t">Training session</div><div class="m">Add something from the coach\'s plan.</div></div></button>' +
       '<button class="menu-btn" type="button" data-action="add-race"><div><div class="t">Race</div><div class="m">An upcoming race, or a result with time and crew.</div></div></button>' +
       '<button class="btn btn-ghost" style="width:100%" type="button" data-action="close-sheet">Cancel</button></div>');
@@ -906,6 +908,174 @@
     }
   });
 
+  // ---------- Import a coach's plan ----------
+  // Reads a plan pasted from a message, email or note (or a text/CSV file) line by line, on the phone.
+  // Nothing is sent anywhere. Anything it isn't sure about is flagged for her to check before adding.
+  const DAY_RE = /^(mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?\b/i;
+  const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  let importDraft = null; // { text, weekStart, items: [{ day, type, title, level, rate, notes, flags, keep }], unread: [] }
+
+  // "Week of 21 Dec", "w/c 21/12", "21 December 2026": the Monday of that week, or null.
+  function findWeekStart(line) {
+    let m = line.match(/(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3})[a-z]*\.?(?:\s+(\d{4}))?/i);
+    let d = null;
+    if (m && MONTHS.includes(m[2].toLowerCase())) d = [Number(m[1]), MONTHS.indexOf(m[2].toLowerCase()), m[3] ? Number(m[3]) : null];
+    if (!d && (m = line.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/))) d = [Number(m[1]), Number(m[2]) - 1, m[3] ? Number(m[3].length === 2 ? '20' + m[3] : m[3]) : null];
+    if (!d || d[1] < 0 || d[1] > 11 || d[0] < 1 || d[0] > 31) return null;
+    let year = d[2];
+    if (!year) { // no year given: pick the one that puts the date nearest today
+      const t = today(), y = t.getFullYear();
+      year = [y - 1, y, y + 1].reduce((best, c) => Math.abs(new Date(c, d[1], d[0]) - t) < Math.abs(new Date(best, d[1], d[0]) - t) ? c : best, y);
+    }
+    return mondayOf(new Date(year, d[1], d[0]));
+  }
+
+  function readSession(text) {
+    let rest = text.trim();
+    const flags = [];
+    let notes = '', assumed = false;
+    const plus = rest.match(/\s\+\s*(.+)$/); // "70' steady + core after": the extra bit becomes a note
+    if (plus) { notes = plus[1].trim(); rest = rest.slice(0, plus.index).trim(); }
+    const low = rest.toLowerCase();
+    let type = '';
+    if (/^(off|rest|day off|rest day)\b|^rest$/.test(low) || /\b(day off|rest day)\b/.test(low) || low === 'off') type = 'Rest';
+    else if (/\b(water|otw|on the water|outing|boat|scull|crew)\b/.test(low)) type = 'Water';
+    else if (/\b(ergs?|ergo|rowing machine|c2|concept ?2)\b/.test(low)) type = 'Erg';
+    else if (/\b(weights?|gym|lift(ing)?|strength|s&c|circuits?|core)\b/.test(low)) type = 'Weights';
+    else if (/\b(bike|cycle|cycling|run|running|swim|cross[- ]?training|yoga|stretch)\b/.test(low)) type = 'Cross-training';
+    if (type === 'Rest') return { type, title: 'Rest day', level: '', rate: '', notes, flags };
+
+    let level = '';
+    let m = rest.match(/\b(?:L|level\s*)([1-4])\b/i);
+    if (m) { level = 'L' + m[1]; rest = rest.replace(m[0], ' '); }
+    else {
+      const guess = [[/\b(ut2|steady|easy|light|long)\b/i, 'L4'], [/\b(ut1|hard steady)\b/i, 'L3'], [/\b(at|threshold)\b/i, 'L2'], [/\b(tr|race pace|race-pace|max)\b/i, 'L1']]
+        .find(([re]) => re.test(rest));
+      if (guess && type !== 'Weights' && type !== 'Cross-training') { level = guess[1]; flags.push('Level guessed from “' + rest.match(guess[0])[0] + '”'); }
+    }
+
+    let rate = '';
+    m = rest.match(/\b(?:r|rate|spm|s\/m)\s*(\d{2}(?:\s*[-–\/]\s*\d{2})*)\b/i);
+    if (m) { rate = m[1].replace(/\s+/g, '').replace(/-/g, '–'); rest = rest.replace(m[0], ' '); }
+
+    if (!type) {
+      if (/\d/.test(rest) || level) type = 'Erg', assumed = true;
+      else { type = 'Other'; flags.push('Type not clear'); }
+    }
+
+    let title = rest
+      .replace(/^\s*(ergs?|ergo|water|otw|on the water)\b[:\s-]*/i, '')
+      .replace(/(\d)\s*[x×]\s*(\d)/gi, '$1 × $2')
+      .replace(/(\d)\s*(?:'|’|mins?\b|minutes?\b)/gi, '$1′')
+      .replace(/\s*,\s*/g, ', ')
+      .replace(/\s{2,}/g, ' ')
+      .replace(/^[\s,;:–-]+|[\s,;:–-]+$/g, '');
+    if (!title) title = type === 'Water' ? 'Water session' : type === 'Weights' ? 'Weights' : type;
+    title = title.charAt(0).toUpperCase() + title.slice(1);
+    if (type === 'Water' && !/\b(water|outing)\b/i.test(title) && /^\d+\s*(k|km)\b/i.test(title)) title = title.replace(/^(\d+)\s*(k|km)\b/i, '$1 km');
+    return { type, title, level, rate, notes, flags, assumed };
+  }
+
+  function parsePlan(text) {
+    const lines = text.split(/\r?\n/).map((l) => l.replace(/^[\s•*·>-]+/, '').replace(/[\t,]+/g, (sep) => (sep.includes('\t') ? ' ' : sep)).trim()).filter(Boolean);
+    let weekStart = null, day = null;
+    const items = [], unread = [];
+    lines.forEach((line) => {
+      const dm = line.match(DAY_RE);
+      if (!dm) {
+        if (!weekStart && /\b(week|w\/c|wc|from)\b/i.test(line) && findWeekStart(line)) { weekStart = findWeekStart(line); return; }
+        if (day === null) { if (!weekStart && findWeekStart(line)) weekStart = findWeekStart(line); else unread.push(line); return; }
+      } else {
+        day = DOW.findIndex((d) => d.toLowerCase() === dm[1].toLowerCase());
+        line = line.slice(dm[0].length);
+        // "Mon 21 Dec –": a date after the day name can set the week too
+        const dd = line.match(/^\s*(\d{1,2}(?:st|nd|rd|th)?\s+[a-z]{3,9}\.?|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)/i);
+        if (dd) { if (!weekStart && findWeekStart(dd[1])) weekStart = addDays(findWeekStart(dd[1]), 0); line = line.slice(dd[0].length); }
+        line = line.replace(/^[\s:–—-]+/, '');
+      }
+      // "am: water 16k; pm: weights" → two sessions on the same day
+      line.split(/;|\s+(?=\b(?:am|pm)\b\s*[:–-])/i).map((p) => p.replace(/^\s*(am|pm)\s*[:–-]?\s*/i, '').trim()).filter(Boolean).forEach((part) => {
+        const s = readSession(part);
+        // A line with no day that doesn't look like a session ("thanks, coach") isn't one.
+        if (!dm && s.type === 'Other') { unread.push(part); return; }
+        items.push(Object.assign({ day, keep: true }, s));
+      });
+    });
+    return { weekStart, items, unread };
+  }
+
+  function defaultWeekStart() {
+    const t = today(), mon = mondayOf(t);
+    return (t.getDay() + 6) % 7 === 0 ? mon : addDays(mon, 7); // next Monday, unless today is Monday
+  }
+
+  function importForm() {
+    const text = importDraft ? importDraft.text : '';
+    openSheet('<form id="import-form" novalidate><h2>Add coach\'s plan</h2>' +
+      '<p class="hint" style="margin:-6px 0 12px;font-size:14px">Paste it from a message, email or note. One day per line works best, like “Tue – 2x6k L3 r24-28”. Nothing leaves the phone.</p>' +
+      '<div class="field"><label for="if-text">The plan</label><textarea id="if-text" name="text" rows="9" placeholder="Week of 21 Dec&#10;Mon – 60\' L4 r18-20&#10;Tue – 2x6k L3 r24-28, 5\' rest&#10;Wed – water 16k steady&#10;Sun – off">' + esc(text) + '</textarea></div>' +
+      '<p class="hint" style="margin:-4px 0 12px">Got it as a photo? On iPhone, press and hold the words in the photo, tap Copy, then paste here.</p>' +
+      '<div class="row-btns" style="margin:0 0 12px"><button class="btn btn-ghost btn-small" style="flex:1" type="button" id="if-file-btn">Open a text or CSV file</button></div>' +
+      '<input id="if-file" type="file" accept=".txt,.csv,text/plain,text/csv" hidden>' +
+      '<p class="error" id="if-error" hidden></p>' +
+      '<div class="row-btns"><button class="btn btn-ghost" type="button" data-action="close-sheet">Cancel</button><button class="btn btn-primary" type="submit">Read the plan</button></div></form>', (root) => {
+      const f = $('#import-form', root), file = $('#if-file', root);
+      $('#if-file-btn', root).addEventListener('click', () => file.click());
+      file.addEventListener('change', async () => {
+        const fl = file.files && file.files[0]; file.value = '';
+        if (!fl) return;
+        try { f.text.value = (await fl.text()).slice(0, 20000); } catch (e) { toast('Couldn\'t open that file'); }
+      });
+      f.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const t = f.text.value.trim();
+        const r = parsePlan(t);
+        if (!r.items.length) { const err = $('#if-error', root); err.textContent = t ? 'Couldn\'t find any days in that. Start each line with the day, like “Mon – 60′ steady”.' : 'Paste the plan first.'; err.hidden = false; return; }
+        importDraft = { text: t, weekStart: r.weekStart || defaultWeekStart(), weekFound: !!r.weekStart, items: r.items, unread: r.unread };
+        importReview();
+      });
+    });
+  }
+
+  function importReview() {
+    const d = importDraft, ws = d.weekStart;
+    const kept = d.items.filter((x) => x.keep).length;
+    const already = data.sessions.filter((s) => s.date >= iso(ws) && s.date <= iso(addDays(ws, 6))).length;
+    const rows = d.items.map((x, i) => {
+      const date = addDays(ws, x.day);
+      const auto = autoTarget({ type: x.type, level: x.level, rate: x.rate });
+      return '<label class="imp-row' + (x.flags.length ? ' flag' : '') + (x.keep ? '' : ' off') + '">' +
+        '<input type="checkbox" data-imp="' + i + '"' + (x.keep ? ' checked' : '') + '>' +
+        '<span class="imp-day">' + DOW[x.day] + ' ' + date.getDate() + '</span>' +
+        '<span class="imp-body"><span class="t"><span class="type">' + esc(x.type) + '</span>' + levelBadge(x.level) + esc(x.title) + '</span>' +
+        ((auto || x.notes) ? '<span class="m">' + [auto, x.notes ? 'Note: ' + x.notes : ''].filter(Boolean).map(esc).join(' · ') + '</span>' : '') +
+        x.flags.map((fl) => '<span class="imp-flag">' + esc(fl) + '</span>').join('') + '</span></label>';
+    }).join('');
+    const unread = d.unread.length ? '<div class="imp-unread"><div class="flabel">Lines it couldn\'t place (not added)</div>' + d.unread.map((u) => '<div>' + esc(u) + '</div>').join('') + '</div>' : '';
+    openSheet('<div class="sheet-body"><h2>' + d.items.length + ' session' + (d.items.length === 1 ? '' : 's') + ' found</h2>' +
+      '<div class="field"><label for="ir-week">Week starting (Monday)' + (d.weekFound ? ', from the plan' : '') + '</label><input id="ir-week" type="date" value="' + iso(ws) + '"></div>' +
+      '<p class="hint" style="margin:-4px 0 10px">Untick anything you don\'t want. You can edit any session after adding it.' +
+        (d.items.some((x) => x.assumed) ? ' Sessions that don\'t say erg or water are set to Erg.' : '') + (already ? ' That week already has ' + already + ' session' + (already === 1 ? '' : 's') + '; these go alongside.' : '') + '</p>' +
+      '<div class="imp-list">' + rows + '</div>' + unread +
+      '<div class="row-btns"><button class="btn btn-ghost" type="button" data-action="import-back">Back</button><button class="btn btn-primary" type="button" data-action="import-add"' + (kept ? '' : ' disabled') + '>Add ' + kept + ' session' + (kept === 1 ? '' : 's') + '</button></div></div>', (root) => {
+      root.querySelectorAll('[data-imp]').forEach((cb) => cb.addEventListener('change', () => { d.items[Number(cb.dataset.imp)].keep = cb.checked; importReview(); }));
+      $('#ir-week', root).addEventListener('change', (ev) => {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(ev.target.value)) { d.weekStart = mondayOf(parseISO(ev.target.value)); d.weekFound = false; importReview(); }
+      });
+    });
+  }
+
+  function importAdd() {
+    const d = importDraft; if (!d) return;
+    const add = d.items.filter((x) => x.keep).map((x) => ({ id: uid(), date: iso(addDays(d.weekStart, x.day)), time: '', type: x.type, title: x.title, target: x.notes, level: x.level, rate: x.rate, notes: '', done: false }));
+    data.sessions = data.sessions.concat(add);
+    save();
+    weekOffset = Math.round((d.weekStart - mondayOf(today())) / (7 * 86400000));
+    importDraft = null;
+    closeSheet(); location.hash = '#/week'; render();
+    toast(add.length + ' session' + (add.length === 1 ? '' : 's') + ' added');
+  }
+
   // ---------- Actions ----------
   document.addEventListener('click', (ev) => {
     const el = ev.target.closest('[data-action]');
@@ -918,6 +1088,9 @@
         break;
       }
       case 'open-log-menu': logMenu(); break;
+      case 'import-plan': importDraft = null; importForm(); break;
+      case 'import-back': importForm(); break;
+      case 'import-add': importAdd(); break;
       case 'close-sheet': closeSheet(); break;
       case 'add-session': sessionForm(null, el.dataset.date); break;
       case 'edit-session': sessionForm(data.sessions.find((x) => x.id === id)); break;
