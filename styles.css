@@ -211,3 +211,17 @@ a { color: var(--accent); }
 .tiles .stat-val { font-size: 21px; }
 .mix { display: flex; gap: 2px; height: 12px; border-radius: 6px; overflow: hidden; margin-top: 10px; }
 .mix span { display: block; height: 100%; }
+
+/* Import a plan */
+.imp-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.imp-row { display: flex; gap: 10px; align-items: flex-start; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; min-height: 52px; }
+.imp-row.flag { border-color: var(--flag); }
+.imp-row.off { opacity: 0.5; }
+.imp-row input { width: 22px; height: 22px; margin: 1px 0 0; accent-color: var(--accent); flex-shrink: 0; }
+.imp-day { width: 48px; flex-shrink: 0; font-family: var(--cond); font-weight: 600; font-size: 14px; letter-spacing: 0.08em; color: var(--muted); text-transform: uppercase; padding-top: 1px; }
+.imp-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.imp-body .t { font-weight: 600; font-size: 15px; }
+.imp-body .m { font-size: 13px; color: var(--muted); }
+.imp-flag { font-size: 12px; font-weight: 600; color: var(--flag); }
+.imp-unread { font-size: 14px; color: var(--muted); border: 1px dashed var(--rope); border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; }
+.btn:disabled { opacity: 0.5; }
