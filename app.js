@@ -45,14 +45,14 @@
   let data; // loaded once the helpers below exist
 
   function emptyData() {
-    return { version: 1, name: '', sessions: [], ergs: [], races: [], lastBackup: null, hasSample: false, racesSeeded: true, levelsSeeded: true };
+    return { version: 1, name: '', sessions: [], ergs: [], races: [], lastBackup: null, hasSample: false, racesSeeded: true, levelsSeeded: true, curveSeeded: true };
   }
 
   function load() {
     try {
       const raw = localStorage.getItem(KEY);
       if (raw) {
-        const d = Object.assign(emptyData(), { racesSeeded: false, levelsSeeded: false }, JSON.parse(raw));
+        const d = Object.assign(emptyData(), { racesSeeded: false, levelsSeeded: false, curveSeeded: false }, JSON.parse(raw));
         // Phones that already had the app before races existed get sample races too, if they still show sample data.
         if (!d.racesSeeded) { if (d.hasSample) d.races = d.races.concat(sampleRaces()); d.racesSeeded = true; }
         // Sample weeks saved before levels existed get the sample week's levels too.
@@ -60,6 +60,13 @@
           const lv = { '16 km steady (UT2)': ['L4', '18–20'], '4 × 2 km': ['L2', '26–28'], '3 × 10′ r20 / 22 / 24': ['L3', '20–24'], '18 km steady (UT2)': ['L4', '18'], '8 × 500m / 1′ rest': ['L1', '32–36'], '6 × 4′ pieces': ['L2', '28–30'], '2 × 6k UT1': ['L3', '24–28'] };
           d.sessions.forEach((x) => { if (x.sample && !x.level && lv[x.title]) { x.level = lv[x.title][0]; x.rate = lv[x.title][1]; } });
           d.levelsSeeded = true;
+        }
+        if (!d.curveSeeded) {
+          if (d.hasSample && d.ergs.some((x) => x.sample)) {
+            const ago = (n) => iso(addDays(today(), -n));
+            d.ergs = d.ergs.concat(sampleCurveTests(ago, (daysAgo, name, test, distance, time, rate) => ({ id: uid(), date: ago(daysAgo), name, test, distance, time, rate, notes: '', sample: true, created: daysAgo })));
+          }
+          d.curveSeeded = true;
         }
         return d;
       }
@@ -207,12 +214,21 @@
       e(70, '5k test', '5k', 5000, 1182.0, 26),
       e(12, '5k test', '5k', 5000, 1142.0, 24),
       e(40, '30 min test', '30min', 7700, 1800, 22),
+      ...sampleCurveTests(ago, e),
       e(8, '30′ steady', '', 7525, 1800, 18),
       e(5, '8 × 500m / 1′ rest', '', 4000, 854.4, 30),
       e(2, '2 × 6k UT1', '', 12000, 2793, 20)
     ];
     d.races = sampleRaces();
     d.hasSample = true;
+  }
+
+  // Extra sample tests at other lengths, this season and last, so the power curve has something to show.
+  function sampleCurveTests(ago, e) {
+    return [
+      e(18, '500m test', '500m', 500, 98.0, 36), e(32, '1k test', '1k', 1000, 210.0, 33), e(1, '6k test', '6k', 6000, 1398.0, 26), e(39, '60 min test', '60min', 14200, 3600, 20),
+      e(200, '500m test', '500m', 500, 100.5, 36), e(190, '1k test', '1k', 1000, 216.0, 32), e(170, '5k test', '5k', 5000, 1180.0, 26), e(160, '6k test', '6k', 6000, 1434.0, 25), e(150, '30 min test', '30min', 7250, 1800, 22), e(140, '60 min test', '60min', 13900, 3600, 20)
+    ];
   }
 
   // Made-up races and crew names, clearly sample data.
@@ -465,9 +481,57 @@
       '<div class="topbar"><a class="back" href="#/">‹ HOME</a>' + samplePill() + '</div>' +
       '<h1>Ergo</h1><div class="sub">Splits per 500m, power in watts</div></header>' +
       (chips ? '<div class="chips" role="group" aria-label="Test piece">' + chips + '</div>' : '') +
-      pbCard +
+      pbCard + powerCurveCard() +
       '<section class="card"><div class="card-head"><h2>All pieces</h2></div>' +
       '<div class="table-head"><span>Piece</span><span>/500m</span><span>W</span><span>SR</span></div>' + rows + '</section>';
+  }
+
+  // ---------- Power curve ----------
+  // For each test length, her best average watts. One line per season (rowing season starts 1 September),
+  // so the gap between the lines shows how much fitter she is. Built from the tests she already logs.
+  function seasonStart(d) { const y = d.getMonth() >= 8 ? d.getFullYear() : d.getFullYear() - 1; return new Date(y, 8, 1); }
+  function powerCurveCard() {
+    const thisStart = seasonStart(today()), lastStart = new Date(thisStart.getFullYear() - 1, 8, 1);
+    const inRange = (e, a, b) => { const d = parseISO(e.date); return d >= a && (!b || d < b); };
+    const bestW = (list) => (list.length ? list.reduce((b, e) => (wattsOf(e.time, e.distance) > wattsOf(b.time, b.distance) ? e : b)) : null);
+    const order = ['500m', '1k', '2k', '5k', '6k', '30min', '60min'];
+    const rows = order.map(testById).map((t) => {
+      const all = data.ergs.filter((e) => e.test === t.id);
+      const now = bestW(all.filter((e) => inRange(e, thisStart)));
+      const last = bestW(all.filter((e) => inRange(e, lastStart, thisStart)));
+      const ever = bestW(all);
+      return { t, now, last, ever };
+    }).filter((r) => r.ever);
+    if (rows.length < 2) {
+      return '<section class="card"><div class="card-head"><h2>Power curve</h2></div><p class="muted" style="margin:8px 0 0">Log tests at two or more lengths (say a 2k and a 6k) and this shows her best watts for each, season by season.</p></section>';
+    }
+    const W = 340, H = 220, L = 34, R = 10, T = 14, B = 26;
+    const vals = rows.flatMap((r) => [r.now, r.last, r.ever].filter(Boolean).map((e) => wattsOf(e.time, e.distance)));
+    const lo = Math.floor((Math.min(...vals) - 15) / 50) * 50, hi = Math.ceil((Math.max(...vals) + 15) / 50) * 50;
+    const x = (i) => L + 12 + (rows.length === 1 ? 0 : i * (W - L - R - 24) / (rows.length - 1));
+    const y = (w) => T + (hi - w) / (hi - lo) * (H - T - B);
+    const pts = (k) => rows.map((r, i) => (r[k] ? [x(i), y(wattsOf(r[k].time, r[k].distance))] : null));
+    const path = (p) => { let d = '', pen = false; p.forEach((q) => { if (!q) { pen = false; return; } d += (pen ? 'L' : 'M') + q[0].toFixed(1) + ' ' + q[1].toFixed(1) + ' '; pen = true; }); return d.trim(); };
+    const nowP = pts('now'), lastP = pts('last'), everP = pts('ever');
+    let grid = '';
+    for (let w = lo; w <= hi; w += 50) grid += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(w).toFixed(1) + '" y2="' + y(w).toFixed(1) + '" stroke="#1E3653"/><text x="' + (L - 6) + '" y="' + (y(w) + 4).toFixed(1) + '" text-anchor="end">' + w + '</text>';
+    const labels = rows.map((r, i) => '<text x="' + x(i).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle">' + esc(r.t.label.replace(' min', '′')) + '</text>').join('');
+    const dots = everP.map((q, i) => (q ? '<circle cx="' + q[0].toFixed(1) + '" cy="' + q[1].toFixed(1) + '" r="5" fill="#FFC857" stroke="#12233A" stroke-width="2"><title>' + esc(rows[i].t.label) + ' PB: ' + Math.round(wattsOf(rows[i].ever.time, rows[i].ever.distance)) + ' W</title></circle>' : '')).join('');
+    const hasLast = lastP.some(Boolean), hasNow = nowP.some(Boolean);
+    const desc = rows.map((r) => r.t.label + ' ' + Math.round(wattsOf(r.ever.time, r.ever.distance)) + ' W').join(', ');
+    const svg = '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Power curve, best watts by test length: ' + esc(desc) + '">' + grid +
+      (hasLast ? '<path d="' + path(lastP) + '" fill="none" stroke="#8FA6BF" stroke-width="2" stroke-dasharray="5 5"/>' : '') +
+      (hasNow ? '<path d="' + path(nowP) + '" fill="none" stroke="#3FD0C9" stroke-width="3" stroke-linejoin="round"/>' : '') + dots + labels + '</svg>';
+    const key = '<div class="pc-key">' + (hasNow ? '<span><i class="k-now"></i>This season</span>' : '') + (hasLast ? '<span><i class="k-last"></i>Last season</span>' : '') + '<span><i class="k-pb"></i>Personal best</span></div>';
+    const table = '<div class="pc-head"><span>Piece</span><span>Best /500m</span><span>W</span><span>vs last</span></div>' + rows.map((r) => {
+      const e = r.now || r.ever, w = wattsOf(e.time, e.distance);
+      const diff = r.now && r.last ? Math.round(w - wattsOf(r.last.time, r.last.distance)) : null;
+      return '<div class="pc-row"><span class="pc-l">' + esc(r.t.label) + '</span><span>' + fmtTime(splitOf(e.time, e.distance)) + ' <span class="muted" style="font-size:12px">' + shortDate(parseISO(e.date)) + (r.now ? '' : ' (older)') + '</span></span>' +
+        '<span class="n">' + Math.round(w) + '</span><span class="n ' + (diff > 0 ? 'up' : diff < 0 ? 'down' : 'muted') + '">' + (diff === null ? '–' : (diff > 0 ? '+' : '') + diff + ' W') + '</span></div>';
+    }).join('');
+    return '<section class="card"><div class="card-head"><h2>Power curve</h2></div>' +
+      '<div class="hint" style="margin-top:4px;font-size:13px">Her best average watts for each length of test. Short pieces sit high, long ones lower. When the line moves up, she\'s fitter.</div>' +
+      svg + key + table + '</section>';
   }
 
   // Each attempt at a test drawn as a boat in a lane, positioned by how far behind the best it would finish.
