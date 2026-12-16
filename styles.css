@@ -194,3 +194,20 @@ a { color: var(--accent); }
 .crew-key { width: 34px; flex-shrink: 0; text-align: center; font-family: var(--cond); font-weight: 700; font-size: 16px; color: var(--muted); }
 .crew-row input { flex: 1; min-width: 0; min-height: 44px; border-radius: 10px; border: 1px solid var(--rope); background: var(--bg); padding: 8px 12px; font-size: 17px; }
 .crew-me { flex: 1; min-height: 44px; display: flex; align-items: center; padding: 0 12px; border-radius: 10px; background: rgba(63, 208, 201, 0.12); color: var(--accent); font-weight: 600; }
+
+/* Training levels */
+.lv { display: inline-block; font-family: var(--cond); font-weight: 700; font-size: 12px; letter-spacing: 0.06em; color: var(--bg); border-radius: 4px; padding: 0 5px; margin-right: 6px; vertical-align: 1px; }
+.lv-L1 { background: var(--buoy); }
+.lv-L2 { background: var(--flag); }
+.lv-L3 { background: #8EC5FF; }
+.lv-L4 { background: var(--accent); }
+.lv-big { font-size: 13px; padding: 2px 8px; margin: 0; flex-shrink: 0; text-transform: uppercase; }
+.levels { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.lvl { background: var(--surface-2); border-radius: 10px; padding: 8px; min-width: 0; }
+.lvl-n { font-size: 12px; color: var(--muted); line-height: 1.25; }
+.lvl-s { font-family: var(--cond); font-weight: 600; font-size: 16px; margin-top: 4px; }
+.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 6px 0 8px; }
+.tiles > div { background: var(--bg); border-radius: 10px; padding: 8px 10px; min-width: 0; }
+.tiles .stat-val { font-size: 21px; }
+.mix { display: flex; gap: 2px; height: 12px; border-radius: 6px; overflow: hidden; margin-top: 10px; }
+.mix span { display: block; height: 100%; }

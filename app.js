@@ -45,16 +45,22 @@
   let data; // loaded once the helpers below exist
 
   function emptyData() {
-    return { version: 1, name: '', sessions: [], ergs: [], races: [], lastBackup: null, hasSample: false, racesSeeded: true };
+    return { version: 1, name: '', sessions: [], ergs: [], races: [], lastBackup: null, hasSample: false, racesSeeded: true, levelsSeeded: true };
   }
 
   function load() {
     try {
       const raw = localStorage.getItem(KEY);
       if (raw) {
-        const d = Object.assign(emptyData(), { racesSeeded: false }, JSON.parse(raw));
+        const d = Object.assign(emptyData(), { racesSeeded: false, levelsSeeded: false }, JSON.parse(raw));
         // Phones that already had the app before races existed get sample races too, if they still show sample data.
         if (!d.racesSeeded) { if (d.hasSample) d.races = d.races.concat(sampleRaces()); d.racesSeeded = true; }
+        // Sample weeks saved before levels existed get the sample week's levels too.
+        if (!d.levelsSeeded) {
+          const lv = { '16 km steady (UT2)': ['L4', '18–20'], '4 × 2 km': ['L2', '26–28'], '3 × 10′ r20 / 22 / 24': ['L3', '20–24'], '18 km steady (UT2)': ['L4', '18'], '8 × 500m / 1′ rest': ['L1', '32–36'], '6 × 4′ pieces': ['L2', '28–30'], '2 × 6k UT1': ['L3', '24–28'] };
+          d.sessions.forEach((x) => { if (x.sample && !x.level && lv[x.title]) { x.level = lv[x.title][0]; x.rate = lv[x.title][1]; } });
+          d.levelsSeeded = true;
+        }
         return d;
       }
     } catch (e) { /* fall through to a fresh start */ }
@@ -143,22 +149,49 @@
   }
   const isPB = (e) => e.test && bestFor(e.test) === e;
 
+  // ---------- Training levels ----------
+  // From the Michigan "Wolverine Plan": each level is a share of 2k race speed, so split targets move with her 2k PB.
+  const LEVELS = [
+    { id: 'L1', name: 'Race pace', lo: 0.95, hi: 1.05, rate: '32–36' },
+    { id: 'L2', name: 'Threshold', lo: 0.90, hi: 0.95, rate: '26–30' },
+    { id: 'L3', name: 'Hard steady', lo: 0.85, hi: 0.90, rate: '24–28' },
+    { id: 'L4', name: 'Steady', rate: '16–22' }
+  ];
+  const levelById = (id) => LEVELS.find((l) => l.id === id);
+  const pbSplit = () => { const pb = bestFor('2k'); return pb ? splitOf(pb.time, pb.distance) : null; };
+  // Split band [fast, slow] in seconds per 500m, or null when the level has no split target or there's no 2k PB yet.
+  function levelBand(id) {
+    const l = levelById(id), sp = pbSplit();
+    return l && l.lo && sp ? [sp / l.hi, sp / l.lo] : null;
+  }
+  const fmtSplit = (sec) => { const t = Math.round(sec); return Math.floor(t / 60) + ':' + pad(t % 60); };
+  const wattsAt = (split) => Math.round(2.8 / Math.pow(split / 500, 3));
+  const bandText = (b) => fmtSplit(b[0]) + '–' + fmtSplit(b[1]);
+  const wattText = (b) => wattsAt(b[1]) + '–' + wattsAt(b[0]) + ' W';
+  const levelBadge = (id) => (levelById(id) ? '<span class="lv lv-' + id + '">' + id + '</span>' : '');
+  // Worked-out target for a session: its rate, plus split and watts for erg sessions at L1–L3.
+  function autoTarget(s) {
+    if (!levelById(s.level)) return s.rate ? 'r' + s.rate : '';
+    const b = s.type === 'Erg' ? levelBand(s.level) : null;
+    return [s.rate ? 'r' + s.rate : '', b ? bandText(b) + ' /500m' : '', b ? wattText(b) : ''].filter(Boolean).join(' · ');
+  }
+
   // ---------- Sample data ----------
   function addSampleData(d) {
     const mon = mondayOf(today());
     const day = (n) => iso(addDays(mon, n));
-    const s = (n, time, type, title, target, done) => ({ id: uid(), date: day(n), time, type, title, target, notes: '', done, sample: true });
+    const s = (n, time, type, title, target, level, rate) => ({ id: uid(), date: day(n), time, type, title, target, level: level || '', rate: rate || '', notes: '', done: false, sample: true });
     const todayIdx = (today().getDay() + 6) % 7;
     const plan = [
-      s(0, '07:00', 'Water', '16 km steady (UT2)', 'Rate 18–20, long and loose'),
+      s(0, '07:00', 'Water', '16 km steady', 'Long and loose', 'L4', '18–20'),
       s(0, '18:00', 'Weights', 'Lower body + core', '3 × 8 at 75%'),
-      s(1, '07:00', 'Water', '4 × 2 km', 'Rate 24, crew 2k pace +4s'),
-      s(1, '17:30', 'Erg', '3 × 10′ r20 / 22 / 24', '1:58 → 1:54 /500m'),
-      s(2, '07:00', 'Water', '18 km steady (UT2)', 'Rate 18, HR under 150'),
-      s(3, '17:30', 'Erg', '8 × 500m / 1′ rest', '1:47 /500m'),
+      s(1, '07:00', 'Water', '4 × 2 km', 'Crew 2k pace +4s', 'L2', '26–28'),
+      s(1, '17:30', 'Erg', '2 × 6k / 5′ rest', '', 'L3', '24–28'),
+      s(2, '07:00', 'Water', '18 km steady', 'HR under 150', 'L4', '18'),
+      s(3, '17:30', 'Erg', '8 × 500m / 2′ rest', '', 'L1', '32–36'),
       s(4, '', 'Rest', 'Rest day', 'Stretch, sleep, eat well'),
-      s(5, '08:00', 'Water', '6 × 4′ pieces', 'Rate 28–30, 2′ easy between'),
-      s(6, '09:00', 'Erg', '2 × 6k UT1', '1:56 /500m')
+      s(5, '08:00', 'Water', '6 × 4′ pieces', '2′ easy between', 'L2', '28–30'),
+      s(6, '09:00', 'Erg', '60′ steady', 'Conversational', 'L4', '18–20')
     ];
     // Sessions before today count as done, so the sample week looks lived-in.
     plan.forEach((p) => { p.done = parseISO(p.date) < addDays(mon, todayIdx); });
@@ -275,9 +308,16 @@
     const d = parseISO(s.date);
     const when = s.date === iso(today()) ? 'Today' : (s.date === iso(addDays(today(), 1)) ? 'Tomorrow' : dayName(d) + ' ' + shortDate(d));
     const logBtn = s.type === 'Erg' ? '<button class="btn btn-ghost" type="button" data-action="log-erg-for" data-id="' + s.id + '">Log splits</button>' : '';
-    return '<section class="card" aria-label="Next session"><div class="caps" style="color:var(--accent)">Next up · ' + esc(s.type) + ' · ' + when + (s.time ? ' ' + esc(s.time) : '') + '</div>' +
-      '<div class="next-title">' + esc(s.title) + '</div>' +
-      (s.target ? '<div class="muted">Target: ' + esc(s.target) + '</div>' : '') +
+    const l = levelById(s.level);
+    const b = s.type === 'Erg' ? levelBand(s.level) : null;
+    const tiles = b ? '<div class="tiles"><div><div class="stat-label">Rate</div><div class="stat-val">' + esc(s.rate || l.rate) + '</div></div>' +
+      '<div><div class="stat-label">Split /500m</div><div class="stat-val">' + bandText(b) + '</div></div>' +
+      '<div><div class="stat-label">Watts</div><div class="stat-val">' + wattsAt(b[1]) + '–' + wattsAt(b[0]) + '</div></div></div>' : '';
+    const auto = !b && s.rate ? '<div class="muted">Rate ' + esc(s.rate) + '</div>' : '';
+    return '<section class="card" aria-label="Next session"><div class="card-head"><div class="caps" style="color:var(--accent)">Next up · ' + esc(s.type) + ' · ' + when + (s.time ? ' ' + esc(s.time) : '') + '</div>' +
+      (l ? '<span class="lv lv-' + l.id + ' lv-big">Level ' + l.id.slice(1) + '</span>' : '') + '</div>' +
+      '<div class="next-title">' + esc(s.title) + '</div>' + tiles + auto +
+      (s.target ? '<div class="muted">' + (l ? '' : 'Target: ') + esc(s.target) + '</div>' : '') +
       '<div class="row-btns"><button class="btn btn-primary" type="button" data-action="toggle-done" data-id="' + s.id + '">' + CHECK_SVG + 'Mark done</button>' + logBtn + '</div></section>';
   }
 
@@ -353,8 +393,8 @@
       const buoy = isToday ? 'today' : (real.length && real.every((s) => s.done) ? 'done' : '');
       const items = ss.length ? ss.map((s) =>
         '<div class="session' + (s.done ? ' is-done' : '') + '">' +
-          '<button class="info" type="button" data-action="edit-session" data-id="' + s.id + '"><div class="t"><span class="type">' + esc(s.type) + '</span>' + esc(s.title) + '</div>' +
-          '<div class="m">' + [s.time, s.target].filter(Boolean).map(esc).join(' · ') + '</div></button>' +
+          '<button class="info" type="button" data-action="edit-session" data-id="' + s.id + '"><div class="t"><span class="type">' + esc(s.type) + '</span>' + levelBadge(s.level) + esc(s.title) + '</div>' +
+          '<div class="m">' + [s.time, autoTarget(s), s.target].filter(Boolean).map(esc).join(' · ') + '</div></button>' +
           (s.type === 'Rest' ? '' : '<button class="check' + (s.done ? ' on' : '') + '" type="button" data-action="toggle-done" data-id="' + s.id + '" aria-pressed="' + !!s.done + '" aria-label="Done: ' + esc(s.title) + '">' + CHECK_SVG + '</button>') +
         '</div>').join('') : '<div class="empty-day">Nothing planned</div>';
       return '<div class="day"><div class="rope" aria-hidden="true"><span class="b ' + buoy + '"></span><span class="l"></span></div>' +
@@ -368,7 +408,30 @@
       '<div class="week-nav"><button class="icon-btn" type="button" data-action="week-prev" aria-label="Previous week">‹</button>' +
       (weekOffset ? '<button class="add-link" type="button" data-action="week-now">Back to this week</button>' : '<span></span>') +
       '<button class="icon-btn" type="button" data-action="week-next" aria-label="Next week">›</button></div></header>' +
-      '<div style="margin-top:18px">' + list + '</div>';
+      levelsCard() + '<div style="margin-top:18px">' + list + '</div>' + mixCard(all);
+  }
+
+  // The four levels with today's targets from her 2k PB.
+  function levelsCard() {
+    const sp = pbSplit();
+    const cells = LEVELS.map((l) => {
+      const b = levelBand(l.id);
+      return '<div class="lvl"><div>' + levelBadge(l.id) + '</div><div class="lvl-n">' + l.name + '</div>' +
+        '<div class="lvl-s">' + (b ? bandText(b) : 'r' + l.rate) + '</div><div class="lvl-n">' + (b ? wattText(b) : (l.lo ? 'needs a 2k' : 'by feel')) + '</div></div>';
+    }).join('');
+    const note = sp ? 'Erg targets come from your 2k PB (' + fmtTime(sp) + ' /500m) and update when you set a new one.' : 'Log a 2k test to get split targets for each level.';
+    return '<section class="card" aria-label="Training levels"><div class="levels">' + cells + '</div><div class="hint" style="margin-top:8px">' + note + '</div></section>';
+  }
+
+  // How the week splits across levels, by number of sessions.
+  function mixCard(all) {
+    const withLevel = all.filter((s) => levelById(s.level));
+    if (!withLevel.length) return '';
+    const counts = LEVELS.slice().reverse().map((l) => ({ l, n: withLevel.filter((s) => s.level === l.id).length })).filter((x) => x.n);
+    const bar = counts.map((x) => '<span class="lv-' + x.l.id + '" style="width:' + (x.n / withLevel.length * 100).toFixed(1) + '%"></span>').join('');
+    const key = counts.map((x) => x.l.id + ' × ' + x.n).join(' · ');
+    return '<section class="card"><div class="card-head"><h2>This week\'s mix</h2><span class="muted" style="font-size:13px">by sessions</span></div>' +
+      '<div class="mix" aria-hidden="true">' + bar + '</div><div class="hint" style="margin-top:6px">' + key + '</div></section>';
   }
 
   // ---------- Ergo ----------
@@ -595,14 +658,18 @@
 
   function sessionForm(s, presetDate) {
     const isNew = !s;
-    s = s || { date: presetDate || iso(today()), time: '', type: 'Water', title: '', target: '', notes: '', done: false };
+    s = s || { date: presetDate || iso(today()), time: '', type: 'Water', title: '', target: '', level: '', rate: '', notes: '', done: false };
     const opts = SESSION_TYPES.map((t) => '<option' + (t === s.type ? ' selected' : '') + '>' + t + '</option>').join('');
     openSheet('<form id="session-form" novalidate><h2>' + (isNew ? 'Add session' : 'Edit session') + '</h2>' +
       '<div class="field-row"><div class="field"><label for="sf-date">Date</label><input id="sf-date" name="date" type="date" required value="' + esc(s.date) + '"></div>' +
       '<div class="field"><label for="sf-time">Time (optional)</label><input id="sf-time" name="time" type="time" value="' + esc(s.time) + '"></div></div>' +
       '<div class="field"><label for="sf-type">Type</label><select id="sf-type" name="type">' + opts + '</select></div>' +
       '<div class="field"><label for="sf-title">What</label><input id="sf-title" name="title" required placeholder="e.g. 3 × 10′ r20/22/24" value="' + esc(s.title) + '"></div>' +
-      '<div class="field"><label for="sf-target">Target</label><input id="sf-target" name="target" placeholder="e.g. 1:58 → 1:54 /500m" value="' + esc(s.target) + '"></div>' +
+      '<div class="field-row"><div class="field"><label for="sf-level">Level</label><select id="sf-level" name="level"><option value="">None</option>' +
+        LEVELS.map((l) => '<option value="' + l.id + '"' + (l.id === s.level ? ' selected' : '') + '>' + l.id + ' · ' + l.name + '</option>').join('') + '</select></div>' +
+      '<div class="field"><label for="sf-rate">Rate</label><input id="sf-rate" name="rate" placeholder="e.g. 24–28" value="' + esc(s.rate || '') + '"></div></div>' +
+      '<p class="hint" id="sf-auto" style="margin:-4px 0 12px"></p>' +
+      '<div class="field"><label for="sf-target">Target notes (optional)</label><input id="sf-target" name="target" placeholder="e.g. crew 2k pace +4s" value="' + esc(s.target) + '"></div>' +
       '<div class="field"><label for="sf-notes">Notes</label><textarea id="sf-notes" name="notes">' + esc(s.notes) + '</textarea></div>' +
       '<label class="toggle"><input type="checkbox" name="done"' + (s.done ? ' checked' : '') + '> Done</label>' +
       '<p class="error" id="sf-error" hidden></p>' +
@@ -610,6 +677,13 @@
       (isNew ? '' : '<div class="row-btns"><button class="btn btn-danger" type="button" data-action="delete-session" data-id="' + s.id + '">Delete session</button></div>') +
       '</form>', (root) => {
       const f = $('#session-form', root);
+      const showAuto = () => {
+        const l = levelById(f.level.value), auto = $('#sf-auto', root);
+        f.rate.placeholder = l ? 'usually ' + l.rate : 'e.g. 24–28';
+        const b = f.type.value === 'Erg' ? levelBand(f.level.value) : null;
+        auto.textContent = b ? 'Target: ' + bandText(b) + ' /500m · ' + wattText(b) + ', from your 2k PB' : (l && l.lo && f.type.value === 'Erg' ? 'Log a 2k test to get a split target.' : '');
+      };
+      f.level.addEventListener('change', showAuto); f.type.addEventListener('change', showAuto); showAuto();
       f.addEventListener('submit', (ev) => {
         ev.preventDefault();
         const fd = new FormData(f);
@@ -618,7 +692,7 @@
         if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
           const err = $('#sf-error', root); err.textContent = !title ? 'Add what the session is.' : 'Pick a date.'; err.hidden = false; return;
         }
-        const rec = { date, time: String(fd.get('time') || ''), type: String(fd.get('type')), title, target: String(fd.get('target') || '').trim(), notes: String(fd.get('notes') || '').trim(), done: fd.get('done') === 'on' };
+        const rec = { date, time: String(fd.get('time') || ''), type: String(fd.get('type')), title, target: String(fd.get('target') || '').trim(), level: String(fd.get('level') || ''), rate: String(fd.get('rate') || '').trim().replace(/^r\s*/i, '').replace(/-/g, '–'), notes: String(fd.get('notes') || '').trim(), done: fd.get('done') === 'on' };
         if (isNew) data.sessions.push(Object.assign({ id: uid() }, rec));
         else Object.assign(data.sessions.find((x) => x.id === s.id), rec, { sample: false });
         save(); closeSheet(); render(); toast(isNew ? 'Session added' : 'Session saved');
