@@ -1,7 +1,7 @@
 # Rowing training log
 
-A phone-first web app for one rower: weekly training schedule and ergo log, with more to come
-(race calendar, progress charts, race log, seat race prep).
+A phone-first web app for one rower: weekly training schedule, ergo log, and races (calendar with
+countdowns, results, boat type and crew). Seat race prep is still to come.
 
 - Plain HTML, CSS and JavaScript. No build step: edit a file, push, and the site updates.
 - Data is saved in the phone's browser storage only. Use **Back up** in the app to save a file,

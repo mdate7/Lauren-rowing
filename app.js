@@ -17,16 +17,46 @@
   ];
   const testById = (id) => TESTS.find((t) => t.id === id);
 
+  // Boat classes. Seats are numbered from bow (1) to stroke; a cox sits behind stroke.
+  const BOATS = [
+    { id: '1x', label: 'Single', seats: 1, scull: true, cox: false },
+    { id: '2x', label: 'Double', seats: 2, scull: true, cox: false },
+    { id: '2-', label: 'Pair', seats: 2, scull: false, cox: false },
+    { id: '2+', label: 'Coxed pair', seats: 2, scull: false, cox: true },
+    { id: '4x', label: 'Quad', seats: 4, scull: true, cox: false },
+    { id: '4x+', label: 'Coxed quad', seats: 4, scull: true, cox: true },
+    { id: '4-', label: 'Coxless four', seats: 4, scull: false, cox: false },
+    { id: '4+', label: 'Coxed four', seats: 4, scull: false, cox: true },
+    { id: '8+', label: 'Eight', seats: 8, scull: false, cox: true }
+  ];
+  const boatById = (id) => BOATS.find((b) => b.id === id) || BOATS[BOATS.length - 1];
+  // Seat keys in order from bow to stern: '1', '2', … 'cox'
+  const seatKeys = (b) => [...Array(b.seats)].map((_, i) => String(i + 1)).concat(b.cox ? ['cox'] : []);
+  function seatName(b, k) {
+    if (k === 'cox') return 'Cox';
+    if (b.seats === 1) return 'Sculler';
+    if (k === '1') return 'Bow';
+    if (Number(k) === b.seats) return 'Stroke';
+    return 'Seat ' + k;
+  }
+  // Standard rig: even seats (and stroke) have their oar on stroke side, odd seats on bow side.
+  const sideOf = (b, k) => (b.scull || k === 'cox' ? '' : (Number(k) % 2 === 0 ? 'Stroke side' : 'Bow side'));
+
   let data; // loaded once the helpers below exist
 
   function emptyData() {
-    return { version: 1, name: '', sessions: [], ergs: [], lastBackup: null, hasSample: false };
+    return { version: 1, name: '', sessions: [], ergs: [], races: [], lastBackup: null, hasSample: false, racesSeeded: true };
   }
 
   function load() {
     try {
       const raw = localStorage.getItem(KEY);
-      if (raw) return Object.assign(emptyData(), JSON.parse(raw));
+      if (raw) {
+        const d = Object.assign(emptyData(), { racesSeeded: false }, JSON.parse(raw));
+        // Phones that already had the app before races existed get sample races too, if they still show sample data.
+        if (!d.racesSeeded) { if (d.hasSample) d.races = d.races.concat(sampleRaces()); d.racesSeeded = true; }
+        return d;
+      }
     } catch (e) { /* fall through to a fresh start */ }
     const fresh = emptyData();
     addSampleData(fresh);
@@ -148,12 +178,31 @@
       e(5, '8 × 500m / 1′ rest', '', 4000, 854.4, 30),
       e(2, '2 × 6k UT1', '', 12000, 2793, 20)
     ];
+    d.races = sampleRaces();
     d.hasSample = true;
+  }
+
+  // Made-up races and crew names, clearly sample data.
+  function sampleRaces() {
+    const on = (n) => iso(addDays(today(), n));
+    const crew8 = { 1: 'Sample A', 2: 'Sample B', 3: 'Sample C', 4: 'Sample D', 5: 'Sample E', 6: 'Sample F', 7: 'Sample G', 8: 'Sample H', cox: 'Sample Cox' };
+    const r = (n, name, event, venue, boat, seat, crew, extra) => Object.assign({ id: uid(), date: on(n), name, event, venue, boat, seat, crew: Object.assign({}, crew), distance: 2000, time: '', result: '', notes: '', sample: true }, extra || {});
+    const races = [
+      r(24, 'Winter Head (sample)', 'Women\'s 8+', 'Sample river', '8+', '6', crew8, { distance: 4500 }),
+      r(66, 'Spring Regatta (sample)', 'Women\'s 4-', 'Sample lake', '4-', '3', { 1: 'Sample A', 2: 'Sample C', 4: 'Sample F' }),
+      r(150, 'Summer Championships (sample)', 'Women\'s 8+', 'Sample national course', '8+', '6', crew8),
+      r(-38, 'Autumn Head (sample)', 'Women\'s 4x', 'Sample river', '4x', '2', { 1: 'Sample B', 3: 'Sample D', 4: 'Sample E' }, { distance: 5000, time: 1212.4, result: '3rd of 14', notes: 'Strong last 1k. Steering round the bend cost a few seconds.' }),
+      r(-80, 'Club Sprints (sample)', 'Women\'s 2x', 'Sample lake', '2x', '1', { 2: 'Sample G' }, { distance: 1000, time: 226.9, result: 'Won final', notes: 'Clean start, held the rate at 34.' }),
+      r(-130, 'Late Summer Regatta (sample)', 'Women\'s 8+', 'Sample river', '8+', '4', crew8, { time: 425.3, result: '2nd in A final', notes: 'Lost by 1.2s. Need a sharper first 250.' })
+    ];
+    races.forEach((x) => { delete x.crew[x.seat]; });
+    return races;
   }
 
   function clearSample() {
     data.sessions = data.sessions.filter((s) => !s.sample);
     data.ergs = data.ergs.filter((e) => !e.sample);
+    data.races = data.races.filter((x) => !x.sample);
     data.hasSample = false;
     save();
     render();
@@ -170,6 +219,8 @@
     const h = location.hash || '#/';
     if (h.startsWith('#/week')) return 'week';
     if (h.startsWith('#/ergo')) return 'ergo';
+    if (h.startsWith('#/races')) return 'races';
+    if (h.startsWith('#/race/')) return 'race';
     return 'home';
   }
 
@@ -177,13 +228,16 @@
     const r = route();
     if (r === 'week') app.innerHTML = renderWeek();
     else if (r === 'ergo') app.innerHTML = renderErgo();
+    else if (r === 'races') app.innerHTML = renderRaces();
+    else if (r === 'race') app.innerHTML = renderRace(decodeURIComponent(location.hash.slice(7)));
     else app.innerHTML = renderHome();
-    document.title = r === 'week' ? 'Week · Rowing' : r === 'ergo' ? 'Ergo · Rowing' : 'Rowing';
+    const titles = { week: 'Week', ergo: 'Ergo', races: 'Races', race: 'Race' };
+    document.title = titles[r] ? titles[r] + ' · Rowing' : 'Rowing';
   }
 
   window.addEventListener('hashchange', () => { weekOffset = 0; render(); window.scrollTo(0, 0); });
 
-  const sampleBanner = () => data.hasSample && (data.sessions.some((s) => s.sample) || data.ergs.some((e) => e.sample))
+  const sampleBanner = () => data.hasSample && (data.sessions.some((s) => s.sample) || data.ergs.some((e) => e.sample) || data.races.some((x) => x.sample))
     ? '<div class="sample-banner"><span>You\'re looking at <b>sample data</b>.</span><button type="button" data-action="clear-sample">Clear it</button></div>'
     : '';
   const samplePill = () => data.hasSample ? '<span class="sample-pill">SAMPLE DATA</span>' : '';
@@ -200,7 +254,7 @@
     return '<header class="hero">' + WAVE_SVG +
       '<div class="topbar"><span class="caps muted">' + esc(longDate(t)) + '</span>' + samplePill() + '</div>' +
       '<h1>' + greet + '</h1><div class="sub">' + sub + '</div></header>' +
-      sampleBanner() + nextUpCard() + weekCard() + ergoCard() + comingSoonCards() + backupCard() +
+      sampleBanner() + nextUpCard() + weekCard() + ergoCard() + raceCard() + comingSoonCards() + backupCard() +
       '<div class="footer-links"><button type="button" data-action="settings">Settings</button></div>';
   }
 
@@ -267,16 +321,13 @@
   }
 
   function comingSoonCards() {
-    return '<div class="grid2">' +
-      '<section class="card placeholder"><div class="caps muted">Next race</div><div class="muted" style="font-size:14px;margin-top:6px">Race calendar with countdowns is coming next.</div></section>' +
-      '<section class="card placeholder"><div class="caps muted">Seat racing</div><div class="muted" style="font-size:14px;margin-top:6px">Prep checklist and results are coming soon.</div></section>' +
-      '</div>';
+    return '<section class="card placeholder"><div class="caps muted">Seat racing</div><div class="muted" style="font-size:14px;margin-top:6px">Prep checklist and results are coming soon.</div></section>';
   }
 
   function backupCard() {
     const lb = data.lastBackup ? new Date(data.lastBackup) : null;
     const days = lb ? Math.floor((Date.now() - lb.getTime()) / 86400000) : null;
-    const hasReal = data.sessions.some((s) => !s.sample) || data.ergs.some((e) => !e.sample);
+    const hasReal = data.sessions.some((s) => !s.sample) || data.ergs.some((e) => !e.sample) || data.races.some((x) => !x.sample);
     const stale = hasReal && (days === null || days >= 14);
     const note = lb ? 'Last backup ' + (days === 0 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago') + '.' : 'No backup yet.';
     return '<section class="card"><div class="card-head"><h2>Your data</h2></div>' +
@@ -398,6 +449,133 @@
       '<div class="hint">Average split per 500m. Higher on the chart is faster.</div></section>';
   }
 
+  // ---------- Races ----------
+  const daysUntil = (dateStr) => Math.round((parseISO(dateStr).getTime() - today().getTime()) / 86400000);
+  const upcomingRaces = () => data.races.filter((x) => daysUntil(x.date) >= 0).sort((a, b) => a.date.localeCompare(b.date));
+  const pastRaces = () => data.races.filter((x) => daysUntil(x.date) < 0).sort((a, b) => b.date.localeCompare(a.date));
+  const raceDate = (x) => { const d = parseISO(x.date); return dayName(d) + ' ' + shortDate(d) + (d.getFullYear() !== today().getFullYear() ? ' ' + d.getFullYear() : ''); };
+  const seatLine = (x) => { const b = boatById(x.boat); return b.id + ' · ' + seatName(b, x.seat); };
+  const meName = () => (data.name ? data.name : 'You');
+
+  // Big number + unit for a countdown: "24 days", "Tomorrow", "Race day".
+  function countdown(x) {
+    const n = daysUntil(x.date);
+    if (n === 0) return { num: 'Today', unit: 'race day' };
+    if (n === 1) return { num: '1', unit: 'day to go' };
+    if (n < 70) return { num: String(n), unit: 'days to go' };
+    return { num: String(Math.floor(n / 7)), unit: 'weeks to go' };
+  }
+
+  // Small side-on boat for lists: stern on the left, bow on the right, her seat lit up.
+  function miniBoat(x) {
+    const b = boatById(x.boat);
+    const keys = seatKeys(b).slice().reverse(); // cox, stroke … bow
+    const gap = 9, w = keys.length * gap + 18;
+    const dots = keys.map((k, i) => '<circle cx="' + (10 + i * gap) + '" cy="7" r="' + (k === 'cox' ? 2.4 : 3) + '" fill="' + (k === x.seat ? '#3FD0C9' : (k === 'cox' ? '#8FA6BF' : '#4D6A8C')) + '"/>').join('');
+    return '<svg class="mini-boat" width="' + w + '" height="14" viewBox="0 0 ' + w + ' 14" aria-hidden="true"><path d="M2 7 Q4 2 12 2 L' + (w - 12) + ' 2 Q' + (w - 3) + ' 4 ' + w + ' 7 Q' + (w - 3) + ' 10 ' + (w - 12) + ' 12 L12 12 Q4 12 2 7Z" fill="#0F1D31" stroke="#2A4566"/>' + dots + '</svg>';
+  }
+
+  // Top-down crew picture: bow at the top, stern (and cox) at the bottom, names beside each seat.
+  function crewDiagram(x) {
+    const b = boatById(x.boat);
+    const keys = seatKeys(b);
+    const rowH = 38, top = 34, cx = 92, W = 340;
+    const H = top + keys.length * rowH + 30;
+    const hullTop = top - 22, hullBot = top + keys.length * rowH + 4;
+    const hull = '<path d="M' + cx + ' ' + hullTop + ' C' + (cx + 13) + ' ' + (hullTop + 40) + ' ' + (cx + 15) + ' ' + (hullBot - 40) + ' ' + (cx + 10) + ' ' + hullBot + ' L' + (cx - 10) + ' ' + hullBot + ' C' + (cx - 15) + ' ' + (hullBot - 40) + ' ' + (cx - 13) + ' ' + (hullTop + 40) + ' ' + cx + ' ' + hullTop + 'Z" fill="#0F1D31" stroke="#2A4566" stroke-width="1.5"/>';
+    const rows = keys.map((k, i) => {
+      const y = top + i * rowH + rowH / 2 - 6;
+      const mine = k === x.seat;
+      const fill = mine ? '#3FD0C9' : '#4D6A8C';
+      let oars = '';
+      if (k !== 'cox') {
+        const oar = (dir) => '<line x1="' + cx + '" y1="' + y + '" x2="' + (cx + dir * 66) + '" y2="' + (y + 6) + '" stroke="' + (mine ? '#3FD0C9' : '#2A4566') + '" stroke-width="2"/>' +
+          '<rect x="' + (dir > 0 ? cx + 58 : cx - 74) + '" y="' + (y + 2) + '" width="16" height="8" rx="3" fill="' + (mine ? '#3FD0C9' : '#4D6A8C') + '"/>';
+        // Stroke side is the rower's right; she faces the stern (down the screen), so that's the left of the picture.
+        oars = b.scull ? oar(-1) + oar(1) : oar(Number(k) % 2 === 0 ? -1 : 1);
+      }
+      const seat = k === 'cox'
+        ? '<rect x="' + (cx - 7) + '" y="' + (y - 7) + '" width="14" height="14" rx="4" fill="' + (mine ? '#3FD0C9' : '#8FA6BF') + '"/>'
+        : '<circle cx="' + cx + '" cy="' + y + '" r="10" fill="' + fill + '" stroke="#12233A" stroke-width="2"/><text x="' + cx + '" y="' + (y + 4) + '" text-anchor="middle" class="seat-no' + (mine ? ' mine' : '') + '">' + k + '</text>';
+      const who = mine ? meName() : (x.crew && x.crew[k]) || '';
+      const side = sideOf(b, k);
+      const label = '<text x="186" y="' + (y - 1) + '" class="crew-name' + (mine ? ' mine' : '') + (who ? '' : ' empty') + '">' + esc(who || '—') + '</text>' +
+        '<text x="186" y="' + (y + 13) + '" class="crew-seat">' + esc(seatName(b, k).toUpperCase() + (side ? ' · ' + side.toUpperCase() : '')) + '</text>';
+      return oars + seat + label;
+    }).join('');
+    const desc = keys.map((k) => seatName(b, k) + ': ' + (k === x.seat ? meName() : (x.crew && x.crew[k]) || 'not set')).join(', ');
+    return '<svg class="crew-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(b.label + ' crew. ' + desc) + '">' +
+      '<text x="' + cx + '" y="10" text-anchor="middle" class="end-lbl">BOW</text>' + hull + rows +
+      '<text x="' + cx + '" y="' + (H - 4) + '" text-anchor="middle" class="end-lbl">STERN</text></svg>';
+  }
+
+  function raceCard() {
+    const x = upcomingRaces()[0];
+    if (!x) {
+      return '<a class="card" href="#/races"><div class="card-head"><h2>Races</h2><span class="more">All races ›</span></div>' +
+        '<div class="muted" style="margin-top:8px">No races coming up. Tap Log to add one.</div></a>';
+    }
+    const c = countdown(x);
+    return '<a class="card" href="#/race/' + encodeURIComponent(x.id) + '"><div class="card-head"><h2>Next race</h2><span class="more">' + raceDate(x) + ' ›</span></div>' +
+      '<div class="race-next"><div class="cd"><div class="cd-num">' + c.num + '</div><div class="cd-unit">' + c.unit + '</div></div>' +
+      '<div style="min-width:0"><div class="next-title" style="margin:0">' + esc(x.name) + '</div>' +
+      '<div class="muted" style="font-size:14px">' + esc([x.event, x.venue].filter(Boolean).join(' · ')) + '</div>' +
+      '<div class="boat-line">' + miniBoat(x) + '<span>' + esc(seatLine(x)) + '</span></div></div></div></a>';
+  }
+
+  function renderRaces() {
+    const up = upcomingRaces(), past = pastRaces();
+    const upHtml = up.length ? up.map((x) => {
+      const c = countdown(x);
+      return '<a class="race-row" href="#/race/' + encodeURIComponent(x.id) + '"><div class="cd small"><div class="cd-num">' + c.num + '</div><div class="cd-unit">' + c.unit.replace(' to go', '') + '</div></div>' +
+        '<div style="min-width:0;flex:1"><div class="t">' + esc(x.name) + '</div><div class="m">' + raceDate(x) + (x.venue ? ' · ' + esc(x.venue) : '') + '</div>' +
+        '<div class="boat-line">' + miniBoat(x) + '<span>' + esc(seatLine(x)) + '</span></div></div></a>';
+    }).join('') : '<p class="muted">No races coming up. Tap Log to add one.</p>';
+    const pastHtml = past.length ? past.map((x) =>
+      '<a class="race-row" href="#/race/' + encodeURIComponent(x.id) + '"><div style="min-width:0;flex:1"><div class="t">' + esc(x.name) + '</div>' +
+      '<div class="m">' + raceDate(x) + ' · ' + esc(seatLine(x)) + '</div>' +
+      (x.result ? '<div class="result-tag">' + esc(x.result) + '</div>' : '<div class="m" style="color:var(--flag)">Add result</div>') + '</div>' +
+      '<div class="race-time">' + (x.time ? fmtTime(x.time) : '–') + (x.time && x.distance ? '<div class="m">' + fmtTime(splitOf(x.time, x.distance)) + ' /500m</div>' : '') + '</div></a>').join('')
+      : '<p class="muted">No results yet.</p>';
+    return '<header class="hero">' + WAVE_SVG +
+      '<div class="topbar"><a class="back" href="#/">‹ HOME</a>' + samplePill() + '</div>' +
+      '<h1>Races</h1><div class="sub">' + up.length + ' coming up · ' + past.length + ' raced</div></header>' +
+      '<section class="card"><div class="card-head"><h2>Coming up</h2><button class="add-link" type="button" data-action="add-race">+ Add race</button></div>' + upHtml + '</section>' +
+      '<section class="card"><div class="card-head"><h2>Results</h2></div>' + pastHtml + '</section>';
+  }
+
+  function renderRace(id) {
+    const x = data.races.find((r) => r.id === id);
+    if (!x) return '<header class="hero"><div class="topbar"><a class="back" href="#/races">‹ RACES</a></div><h1>Not found</h1><div class="sub">This race may have been deleted.</div></header>';
+    const b = boatById(x.boat);
+    const n = daysUntil(x.date);
+    let top;
+    if (n >= 0 && !x.time) {
+      const c = countdown(x);
+      top = '<section class="card"><div class="race-next"><div class="cd"><div class="cd-num">' + c.num + '</div><div class="cd-unit">' + c.unit + '</div></div>' +
+        '<div><div class="stat-label">Race day</div><div class="stat-val">' + esc(longDate(parseISO(x.date))) + '</div>' +
+        (x.distance ? '<div class="muted" style="font-size:14px">' + fmtDist(x.distance) + '</div>' : '') + '</div></div></section>';
+    } else {
+      const has = x.time || x.result;
+      top = '<section class="card"><div class="caps" style="color:var(--accent)">Result</div>' +
+        (has ? (x.result ? '<div class="next-title">' + esc(x.result) + '</div>' : '') +
+          (x.time ? '<div class="stats"><div><div class="stat-label">Time</div><div class="stat-val">' + fmtTime(x.time) + '</div></div>' +
+            (x.distance ? '<div><div class="stat-label">/500m</div><div class="stat-val">' + fmtTime(splitOf(x.time, x.distance)) + '</div></div>' +
+            '<div><div class="stat-label">Distance</div><div class="stat-val">' + fmtDist(x.distance) + '</div></div>' : '') + '</div>' : '')
+          : '<div class="muted" style="margin-top:6px">No result yet.</div><div class="row-btns"><button class="btn btn-primary" type="button" data-action="edit-race" data-id="' + x.id + '">Add result</button></div>') +
+        '</section>';
+    }
+    return '<header class="hero">' + WAVE_SVG +
+      '<div class="topbar"><a class="back" href="#/races">‹ RACES</a>' + (x.sample ? samplePill() : '') + '</div>' +
+      '<h1>' + esc(x.name) + '</h1><div class="sub">' + esc([raceDate(x), x.venue].filter(Boolean).join(' · ')) + '</div></header>' +
+      top +
+      '<section class="card"><div class="card-head"><h2>Crew · ' + esc(b.id + ' ' + b.label) + '</h2></div>' +
+      (x.event ? '<div class="muted" style="font-size:14px;margin-top:4px">' + esc(x.event) + '</div>' : '') +
+      crewDiagram(x) + '</section>' +
+      (x.notes ? '<section class="card"><div class="card-head"><h2>Notes</h2></div><p style="margin:8px 0 0;white-space:pre-wrap">' + esc(x.notes) + '</p></section>' : '') +
+      '<div class="row-btns"><button class="btn btn-ghost" type="button" data-action="edit-race" data-id="' + x.id + '">Edit race</button></div>';
+  }
+
   // ---------- Sheets (forms) ----------
   function openSheet(html, onReady) {
     sheet.innerHTML = html;
@@ -411,6 +589,7 @@
     openSheet('<div class="sheet-body"><h2>Log</h2>' +
       '<button class="menu-btn" type="button" data-action="add-erg"><div><div class="t">Ergo piece</div><div class="m">Time, distance and rate. Split and watts are worked out for you.</div></div></button>' +
       '<button class="menu-btn" type="button" data-action="add-session"><div><div class="t">Training session</div><div class="m">Add something from the coach\'s plan.</div></div></button>' +
+      '<button class="menu-btn" type="button" data-action="add-race"><div><div class="t">Race</div><div class="m">An upcoming race, or a result with time and crew.</div></div></button>' +
       '<button class="btn btn-ghost" style="width:100%" type="button" data-action="close-sheet">Cancel</button></div>');
   }
 
@@ -504,6 +683,93 @@
     });
   }
 
+  function raceForm(x) {
+    const isNew = !x;
+    x = x || { date: iso(addDays(today(), 14)), name: '', event: '', venue: '', boat: '8+', seat: '', crew: {}, distance: 2000, time: '', result: '', notes: '' };
+    const crew = Object.assign({}, x.crew || {});
+    let boat = boatById(x.boat), seat = x.seat;
+    const boatChips = BOATS.map((b) => '<button type="button" class="boat-chip' + (b.id === boat.id ? ' on' : '') + '" data-boat="' + esc(b.id) + '" aria-pressed="' + (b.id === boat.id) + '"><span class="code">' + esc(b.id) + '</span><span class="lbl">' + esc(b.label) + '</span></button>').join('');
+    openSheet('<form id="race-form" novalidate><h2>' + (isNew ? 'Add race' : 'Edit race') + '</h2>' +
+      '<div class="field"><label for="rf-name">Race</label><input id="rf-name" name="name" required placeholder="e.g. Head of the River" value="' + esc(x.name) + '"></div>' +
+      '<div class="field-row"><div class="field"><label for="rf-date">Date</label><input id="rf-date" name="date" type="date" value="' + esc(x.date) + '"></div>' +
+      '<div class="field"><label for="rf-dist">Distance (m)</label><input id="rf-dist" name="distance" inputmode="numeric" placeholder="2000" value="' + esc(x.distance) + '"></div></div>' +
+      '<div class="field"><label for="rf-venue">Venue</label><input id="rf-venue" name="venue" placeholder="e.g. the river or lake" value="' + esc(x.venue) + '"></div>' +
+      '<div class="field"><label for="rf-event">Event (optional)</label><input id="rf-event" name="event" placeholder="e.g. Women\'s club 8+, heat 2" value="' + esc(x.event) + '"></div>' +
+      '<div class="field"><span class="flabel">Boat</span><div class="boat-chips" role="group" aria-label="Boat">' + boatChips + '</div></div>' +
+      '<div class="field"><span class="flabel">Your seat</span><div class="seat-chips" id="rf-seats" role="group" aria-label="Your seat"></div></div>' +
+      '<div class="field"><span class="flabel">Crew</span><div id="rf-crew"></div></div>' +
+      '<div class="caps muted" style="margin:6px 0 8px">After the race</div>' +
+      '<div class="field-row"><div class="field"><label for="rf-time">Time</label><input id="rf-time" name="time" inputmode="decimal" placeholder="7:05.3" value="' + (x.time === '' ? '' : esc(fmtTime(x.time))) + '"></div>' +
+      '<div class="field"><label for="rf-result">Result</label><input id="rf-result" name="result" placeholder="e.g. 2nd in A final" value="' + esc(x.result) + '"></div></div>' +
+      '<div class="preview" aria-live="polite"><div><div class="stat-label">Split /500m</div><div class="stat-val" id="rf-split">–</div></div><div><div class="stat-label">Watts</div><div class="stat-val" id="rf-watts">–</div></div></div>' +
+      '<div class="field"><label for="rf-notes">Notes</label><textarea id="rf-notes" name="notes" placeholder="How it went, what to work on…">' + esc(x.notes) + '</textarea></div>' +
+      '<p class="error" id="rf-error" hidden></p>' +
+      '<div class="row-btns" style="margin-top:4px"><button class="btn btn-ghost" type="button" data-action="close-sheet">Cancel</button><button class="btn btn-primary" type="submit">Save</button></div>' +
+      (isNew ? '' : '<div class="row-btns"><button class="btn btn-danger" type="button" data-action="delete-race" data-id="' + x.id + '">Delete race</button></div>') +
+      '</form>', (root) => {
+      const f = $('#race-form', root);
+      const seatsEl = $('#rf-seats', root), crewEl = $('#rf-crew', root);
+      const keepNames = () => crewEl.querySelectorAll('input[data-seat]').forEach((i) => { crew[i.dataset.seat] = i.value.trim(); });
+      const drawSeats = () => {
+        const keys = seatKeys(boat);
+        if (!keys.includes(seat)) seat = keys.length === 1 ? '1' : '';
+        seatsEl.innerHTML = keys.map((k) => '<button type="button" class="chip' + (k === seat ? ' on' : '') + '" data-seat="' + k + '" aria-pressed="' + (k === seat) + '">' + esc(seatName(boat, k)) + '</button>').join('');
+        crewEl.innerHTML = keys.map((k) => '<div class="crew-row"><span class="crew-key">' + esc(k === 'cox' ? 'Cox' : k) + '</span>' +
+          (k === seat ? '<div class="crew-me">' + esc(meName()) + '</div>'
+            : '<input data-seat="' + k + '" aria-label="' + esc(seatName(boat, k)) + ' name" placeholder="' + esc(seatName(boat, k)) + (sideOf(boat, k) ? ' · ' + sideOf(boat, k).toLowerCase() : '') + '" value="' + esc(crew[k] || '') + '">') + '</div>').join('');
+      };
+      root.querySelectorAll('.boat-chip').forEach((btn) => btn.addEventListener('click', () => {
+        keepNames();
+        boat = boatById(btn.dataset.boat);
+        root.querySelectorAll('.boat-chip').forEach((o) => { const on = o === btn; o.classList.toggle('on', on); o.setAttribute('aria-pressed', on); });
+        drawSeats();
+      }));
+      seatsEl.addEventListener('click', (ev) => {
+        const btn = ev.target.closest('[data-seat]');
+        if (!btn) return;
+        keepNames();
+        seat = btn.dataset.seat;
+        drawSeats();
+      });
+      drawSeats();
+      const dist = $('#rf-dist', root), time = $('#rf-time', root);
+      const update = () => {
+        const d = Number(String(dist.value).replace(/[^\d.]/g, '')), tt = parseTime(time.value);
+        const ok = d > 0 && tt > 0;
+        $('#rf-split', root).textContent = ok ? fmtTime(splitOf(tt, d)) : '–';
+        $('#rf-watts', root).textContent = ok ? Math.round(wattsOf(tt, d)) : '–';
+      };
+      dist.addEventListener('input', update); time.addEventListener('input', update);
+      update();
+      f.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        keepNames();
+        const fd = new FormData(f);
+        const err = $('#rf-error', root);
+        const name = String(fd.get('name') || '').trim();
+        const date = String(fd.get('date') || '');
+        const tStr = String(fd.get('time') || '').trim();
+        const tt = tStr ? parseTime(tStr) : '';
+        if (!name) { err.textContent = 'Add the name of the race.'; err.hidden = false; return; }
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { err.textContent = 'Pick a date.'; err.hidden = false; return; }
+        if (!seat) { err.textContent = 'Pick your seat.'; err.hidden = false; return; }
+        if (tStr && !(tt > 0)) { err.textContent = 'Write the time like 7:05.3, or leave it empty.'; err.hidden = false; return; }
+        const keys = seatKeys(boat);
+        const cleanCrew = {};
+        keys.forEach((k) => { if (k !== seat && crew[k]) cleanCrew[k] = crew[k]; });
+        const rec = { date, name, event: String(fd.get('event') || '').trim(), venue: String(fd.get('venue') || '').trim(), boat: boat.id, seat, crew: cleanCrew,
+          distance: Number(String(fd.get('distance') || '').replace(/[^\d.]/g, '')) || '', time: tt, result: String(fd.get('result') || '').trim(), notes: String(fd.get('notes') || '').trim() };
+        let saved;
+        if (isNew) { saved = Object.assign({ id: uid() }, rec); data.races.push(saved); }
+        else saved = Object.assign(data.races.find((r) => r.id === x.id), rec, { sample: false });
+        save(); closeSheet();
+        location.hash = '#/race/' + encodeURIComponent(saved.id);
+        render();
+        toast(isNew ? 'Race added' : 'Race saved');
+      });
+    });
+  }
+
   function settingsSheet() {
     openSheet('<form id="settings-form"><h2>Settings</h2>' +
       '<div class="field"><label for="st-name">Name for the greeting</label><input id="st-name" name="name" autocomplete="given-name" value="' + esc(data.name) + '"></div>' +
@@ -555,7 +821,9 @@
       const parsed = JSON.parse(await file.text());
       const d = parsed && parsed.app === 'rowing-training-log' ? parsed.data : null;
       if (!d || !Array.isArray(d.sessions) || !Array.isArray(d.ergs)) throw new Error('bad');
-      const n = d.sessions.length + ' sessions and ' + d.ergs.length + ' ergo pieces';
+      if (!Array.isArray(d.races)) d.races = [];
+      d.racesSeeded = true;
+      const n = d.sessions.length + ' sessions, ' + d.ergs.length + ' ergo pieces and ' + d.races.length + ' races';
       if (!confirm('Replace what\'s on this phone with the backup (' + n + ')?')) return;
       data = Object.assign(emptyData(), d);
       save(); render(); toast('Backup restored');
@@ -599,12 +867,17 @@
       case 'clear-sample': closeSheet(); clearSample(); break;
       case 'load-sample': {
         const tmp = emptyData(); addSampleData(tmp);
-        data.sessions = data.sessions.concat(tmp.sessions); data.ergs = data.ergs.concat(tmp.ergs); data.hasSample = true;
+        data.sessions = data.sessions.concat(tmp.sessions); data.ergs = data.ergs.concat(tmp.ergs); data.races = data.races.concat(tmp.races); data.hasSample = true;
         save(); closeSheet(); render(); toast('Sample data added');
         break;
       }
       case 'erase-all':
-        if (confirm('Erase all sessions and ergo pieces on this phone? This can\'t be undone unless you have a backup.')) { data = emptyData(); save(); closeSheet(); render(); toast('Everything erased'); }
+        if (confirm('Erase all sessions, ergo pieces and races on this phone? This can\'t be undone unless you have a backup.')) { data = emptyData(); save(); closeSheet(); render(); toast('Everything erased'); }
+        break;
+      case 'add-race': raceForm(null); break;
+      case 'edit-race': raceForm(data.races.find((x) => x.id === id)); break;
+      case 'delete-race':
+        if (confirm('Delete this race?')) { data.races = data.races.filter((x) => x.id !== id); save(); closeSheet(); location.hash = '#/races'; render(); toast('Deleted'); }
         break;
       case 'settings': settingsSheet(); break;
       case 'backup': backup(); break;
