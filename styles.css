@@ -242,3 +242,9 @@ a { color: var(--accent); }
 .pc-row .n { font-family: var(--cond); font-weight: 600; font-size: 17px; }
 .pc-row .up { color: var(--accent); }
 .pc-row .down { color: var(--buoy); }
+
+/* Test modes */
+.mode-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: rgba(142, 197, 255, 0.14); border: 1px solid #8EC5FF; border-radius: 12px; padding: 8px 8px 8px 12px; margin-bottom: 10px; font-size: 14px; }
+.mode-banner button { background: #8EC5FF; color: var(--bg); border: 0; border-radius: 8px; min-height: 40px; padding: 0 14px; font-weight: 600; font-size: 14px; flex-shrink: 0; }
+.mode-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.mode-btns .chip { min-height: 44px; }

@@ -4,6 +4,13 @@
 
   // ---------- Storage ----------
   const KEY = 'rowing-app-data-v1';
+  // Test modes: 'real' is her data. 'empty' and 'sample' are throwaway copies kept under their own keys,
+  // so trying them never touches the real data. Each starts fresh when switched on.
+  const MODE_KEY = KEY + '-mode';
+  let mode = 'real';
+  try { mode = localStorage.getItem(MODE_KEY) || 'real'; } catch (e) { /* no storage */ }
+  if (!['real', 'empty', 'sample'].includes(mode)) mode = 'real';
+  const storeKey = () => (mode === 'real' ? KEY : KEY + '-' + mode);
   const SESSION_TYPES = ['Water', 'Erg', 'Weights', 'Cross-training', 'Rest', 'Other'];
   // Test pieces: distance tests have a fixed distance, time tests a fixed time.
   const TESTS = [
@@ -50,7 +57,7 @@
 
   function load() {
     try {
-      const raw = localStorage.getItem(KEY);
+      const raw = localStorage.getItem(storeKey());
       if (raw) {
         const d = Object.assign(emptyData(), { racesSeeded: false, levelsSeeded: false, curveSeeded: false }, JSON.parse(raw));
         // Phones that already had the app before races existed get sample races too, if they still show sample data.
@@ -72,13 +79,13 @@
       }
     } catch (e) { /* fall through to a fresh start */ }
     const fresh = emptyData();
-    addSampleData(fresh);
+    if (mode !== 'empty') addSampleData(fresh);
     return fresh;
   }
 
   function save() {
     try {
-      localStorage.setItem(KEY, JSON.stringify(data));
+      localStorage.setItem(storeKey(), JSON.stringify(data));
     } catch (e) {
       toast('Could not save. Is the phone out of storage?');
     }
@@ -280,6 +287,7 @@
     else if (r === 'races') app.innerHTML = renderRaces();
     else if (r === 'race') app.innerHTML = renderRace(decodeURIComponent(location.hash.slice(7)));
     else app.innerHTML = renderHome();
+    if (mode !== 'real') app.insertAdjacentHTML('afterbegin', modeBanner());
     const titles = { week: 'Week', ergo: 'Ergo', races: 'Races', race: 'Race' };
     document.title = titles[r] ? titles[r] + ' · Rowing' : 'Rowing';
   }
@@ -319,7 +327,7 @@
     if (!s) {
       return '<section class="card"><div class="caps" style="color:var(--accent)">Next up</div>' +
         '<div class="next-title">Nothing planned</div><div class="muted">Add sessions from the coach\'s plan to see them here.</div>' +
-        '<div class="row-btns"><button class="btn btn-primary" type="button" data-action="import-plan">Paste coach\'s plan</button><button class="btn btn-ghost" type="button" data-action="add-session">Add one</button></div></section>';
+        '<div class="row-btns"><button class="btn btn-primary" type="button" data-action="import-plan">Paste plan</button><button class="btn btn-ghost" type="button" data-action="add-session">Add one</button></div></section>';
     }
     const d = parseISO(s.date);
     const when = s.date === iso(today()) ? 'Today' : (s.date === iso(addDays(today(), 1)) ? 'Tomorrow' : dayName(d) + ' ' + shortDate(d));
@@ -910,12 +918,24 @@
     });
   }
 
+  function setMode(m) {
+    try {
+      if (m !== 'real') localStorage.removeItem(KEY + '-' + m); // test modes start fresh each time
+      localStorage.setItem(MODE_KEY, m);
+    } catch (e) { /* no storage */ }
+    mode = m; data = load(); save(); closeSheet(); location.hash = '#/'; render(); window.scrollTo(0, 0);
+    toast(m === 'real' ? 'Back to real data' : m === 'empty' ? 'Test mode: empty app' : 'Test mode: sample data');
+  }
+  const modeBanner = () => (mode === 'real' ? '' : '<div class="mode-banner"><span><b>Test mode:</b> ' + (mode === 'empty' ? 'empty app' : 'sample data') + '. Real data is safe.</span><button type="button" data-action="mode-real">Exit</button></div>');
+
   function settingsSheet() {
     openSheet('<form id="settings-form"><h2>Settings</h2>' +
       '<div class="field"><label for="st-name">Name for the greeting</label><input id="st-name" name="name" autocomplete="given-name" value="' + esc(data.name) + '"></div>' +
       '<div class="row-btns"><button class="btn btn-ghost" type="button" data-action="close-sheet">Close</button><button class="btn btn-primary" type="submit">Save</button></div>' +
       (data.hasSample ? '<div class="row-btns"><button class="btn btn-ghost" type="button" data-action="clear-sample">Clear sample data</button></div>' : '<div class="row-btns"><button class="btn btn-ghost" type="button" data-action="load-sample">Show sample data again</button></div>') +
       '<div class="row-btns"><button class="btn btn-danger" type="button" data-action="erase-all">Erase everything</button></div>' +
+      '<div class="flabel" style="margin-top:18px">Test modes, to see how the app looks. Her real data is kept separately and not touched.</div>' +
+      '<div class="mode-btns">' + [['empty', 'Empty app'], ['sample', 'Sample data'], ['real', 'Real data']].map(([m, l]) => '<button class="chip' + (mode === m ? ' on' : '') + '" type="button" data-action="mode-' + m + '" aria-pressed="' + (mode === m) + '">' + l + '</button>').join('') + '</div>' +
       '<p class="hint" style="margin-top:14px">Data is kept in this phone\'s browser storage. Back up now and then, and keep the file somewhere safe like Files or email.</p>' +
       '</form>', (root) => {
       $('#settings-form', root).addEventListener('submit', (ev) => {
@@ -1191,6 +1211,9 @@
         if (confirm('Delete this race?')) { data.races = data.races.filter((x) => x.id !== id); save(); closeSheet(); location.hash = '#/races'; render(); toast('Deleted'); }
         break;
       case 'settings': settingsSheet(); break;
+      case 'mode-real': setMode('real'); break;
+      case 'mode-empty': setMode('empty'); break;
+      case 'mode-sample': setMode('sample'); break;
       case 'backup': backup(); break;
       case 'restore': restoreInput.click(); break;
     }
