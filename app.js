@@ -1085,6 +1085,9 @@
       '<div class="row-btns"><button class="btn btn-danger" type="button" data-action="erase-all">Erase everything</button></div>' +
       '<div class="flabel" style="margin-top:18px">Test modes, to see how the app looks. Her real data is kept separately and not touched.</div>' +
       '<div class="mode-btns">' + [['empty', 'Empty app'], ['sample', 'Sample data'], ['real', 'Real data']].map(([m, l]) => '<button class="chip' + (mode === m ? ' on' : '') + '" type="button" data-action="mode-' + m + '" aria-pressed="' + (mode === m) + '">' + l + '</button>').join('') + '</div>' +
+      '<div class="flabel" style="margin-top:18px">Christmas welcome, the slides shown when the app opens. Once = until she taps through them.</div>' +
+      '<div class="mode-btns">' + [['off', 'Off'], ['once', 'Once'], ['always', 'Every open']].map(([v, l]) => '<button class="chip' + (welcomeSetting() === v ? ' on' : '') + '" type="button" data-action="welcome-' + v + '" aria-pressed="' + (welcomeSetting() === v) + '">' + l + '</button>').join('') +
+      '<button class="chip" type="button" data-action="welcome-show">Show it now</button></div>' +
       '<p class="hint" style="margin-top:14px">Data is kept in this phone\'s browser storage. Back up now and then, and keep the file somewhere safe like Files or email.</p>' +
       '</form>', (root) => {
       $('#settings-form', root).addEventListener('submit', (ev) => {
@@ -1093,6 +1096,151 @@
         save(); closeSheet(); render(); toast('Saved');
       });
     });
+  }
+
+  // ---------- Christmas welcome carousel ----------
+  // Full-screen slides shown when the app opens. The setting lives outside her data (not in backups,
+  // not affected by test modes): 'off', 'once' (until she taps through, the default) or 'always' (every open, for testing).
+  const WELCOME_KEY = KEY + '-welcome';
+  const WELCOME_SEEN_KEY = KEY + '-welcome-seen';
+  const welcomeSetting = () => { try { const v = localStorage.getItem(WELCOME_KEY); return ['off', 'once', 'always'].includes(v) ? v : 'once'; } catch (e) { return 'off'; } };
+  function setWelcome(v) { try { localStorage.setItem(WELCOME_KEY, v); if (v === 'once') localStorage.removeItem(WELCOME_SEEN_KEY); } catch (e) { /* no storage */ } }
+  function shouldShowWelcome() {
+    const v = welcomeSetting();
+    if (v === 'always') return true;
+    if (v === 'off') return false;
+    try { return !localStorage.getItem(WELCOME_SEEN_KEY); } catch (e) { return false; }
+  }
+
+  const LIGHTS = (() => {
+    const cols = ['#FF7A59', '#FFC857', '#3FD0C9', '#F25C7A', '#8EC5FF'];
+    let s = '<svg class="wl-lights" viewBox="0 0 390 44" preserveAspectRatio="none" aria-hidden="true"><path d="M-5 6 Q48 34 97 10 T195 10 T292 10 T395 6" fill="none" stroke="#2A4566" stroke-width="1.5"/>';
+    for (let i = 0; i < 14; i++) {
+      const x = 10 + i * 27.5, t = (x % 97.5) / 97.5, y = 8 + Math.sin(t * Math.PI) * (i < 4 ? 16 : 12);
+      s += '<ellipse class="bulb b' + (i % 3) + '" cx="' + x.toFixed(1) + '" cy="' + (y + 7).toFixed(1) + '" rx="3.6" ry="5.4" fill="' + cols[i % cols.length] + '"/>';
+    }
+    return s + '</svg>';
+  })();
+
+  // Small scenes for each slide, in the app's colours.
+  const WL_ART = {
+    scull: '<svg viewBox="0 0 300 170" aria-hidden="true">' +
+      '<circle cx="232" cy="44" r="20" fill="#EAF2FA" opacity="0.92"/><circle cx="242" cy="38" r="18" fill="#0A1422"/>' +
+      '<g fill="#FFC857"><path d="M60 30l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/><circle cx="120" cy="22" r="1.6"/><circle cx="178" cy="54" r="1.3"/><circle cx="30" cy="70" r="1.3"/><circle cx="270" cy="92" r="1.4"/></g>' +
+      '<path d="M0 120 C40 112,80 112,120 120 S200 128,240 120 S280 112,300 116" fill="none" stroke="#3FD0C9" stroke-width="2" opacity="0.6"/>' +
+      '<path d="M0 134 C40 126,80 126,120 134 S200 142,240 134 S280 126,300 130" fill="none" stroke="#3FD0C9" stroke-width="1.5" opacity="0.25"/>' +
+      '<path d="M70 114 L230 114 Q226 120 214 120 L86 120 Q74 120 70 114z" fill="#EAF2FA"/>' +
+      '<line x1="150" y1="112" x2="94" y2="132" stroke="#8FA6BF" stroke-width="2.5" stroke-linecap="round"/><line x1="150" y1="112" x2="206" y2="132" stroke="#8FA6BF" stroke-width="2.5" stroke-linecap="round"/>' +
+      '<path d="M88 130 l-10 4 4 5 10-5z M212 130 l10 4-4 5-10-5z" fill="#3FD0C9"/>' +
+      '<path d="M150 112 L146 88 Q147 82 153 82 L160 84 Q164 86 162 92 L158 112z" fill="#FF7A59"/>' +
+      '<circle cx="154" cy="74" r="8" fill="#F4C9A8"/>' +
+      '<path d="M145 72 Q150 56 166 60 Q176 64 178 74 L170 70 Q160 66 145 72z" fill="#E0323E"/><circle cx="179" cy="76" r="3.4" fill="#fff"/><rect x="144" y="69" width="21" height="4.5" rx="2.2" fill="#fff"/>' +
+      '<path d="M226 113 q4-8 10-6 q-2 6-10 6z" fill="#3FD0C9"/><circle cx="230" cy="111" r="2" fill="#E0323E"/></svg>',
+    week: '<svg viewBox="0 0 300 170" aria-hidden="true">' +
+      '<line x1="150" y1="0" x2="150" y2="26" stroke="#2A4566" stroke-width="1.5"/>' +
+      '<path d="M150 26 L88 150 L212 150z" fill="#1E5E4E"/><path d="M150 26 L108 110 L192 110z" fill="#257360"/><path d="M150 26 L124 78 L176 78z" fill="#2D8A72"/>' +
+      '<path d="M150 12l4 9 10 1-7.5 6.5 2.3 9.5-8.8-5-8.8 5 2.3-9.5-7.5-6.5 10-1z" fill="#FFC857"/>' +
+      '<rect x="140" y="150" width="20" height="14" fill="#6B4A2E"/>' +
+      '<g><circle cx="128" cy="72" r="6" fill="#FF7A59"/><circle cx="164" cy="96" r="6.5" fill="#3FD0C9"/><circle cx="118" cy="128" r="7" fill="#FFC857"/><circle cx="182" cy="134" r="7" fill="#FF7A59"/><circle cx="146" cy="120" r="6" fill="#8EC5FF"/></g></svg>',
+    erg: '<svg viewBox="0 0 300 170" aria-hidden="true">' +
+      '<rect x="58" y="22" width="184" height="124" rx="14" fill="#12233A" stroke="#1E3653"/>' +
+      '<text x="150" y="54" text-anchor="middle" font-family="Barlow Condensed, sans-serif" font-weight="600" font-size="12" letter-spacing="2" fill="#8FA6BF">NEW 2K PB</text>' +
+      '<text x="150" y="92" text-anchor="middle" font-family="Barlow Condensed, sans-serif" font-weight="700" font-size="38" fill="#EAF2FA">7:28.4</text>' +
+      '<path d="M76 128 L104 122 L132 124 L160 116 L188 112 L222 104" fill="none" stroke="#3FD0C9" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '<circle cx="222" cy="104" r="4.5" fill="#FFC857"/>' +
+      '<path d="M206 8 h40 v30 h-40z" fill="#E0323E"/><path d="M226 8 v30 M206 22 h40" stroke="#FFC857" stroke-width="5"/>' +
+      '<path d="M226 8 q-14-12-18-2 q4 6 18 2z M226 8 q14-12 18-2 q-4 6-18 2z" fill="#FFC857"/></svg>',
+    race: '<svg viewBox="0 0 300 170" aria-hidden="true">' +
+      '<path d="M0 116 C50 108,100 108,150 116 S250 124,300 116" fill="none" stroke="#3FD0C9" stroke-width="2" opacity="0.55"/>' +
+      '<g stroke="#2A4566" stroke-width="1.5" stroke-dasharray="3 6"><line x1="0" y1="92" x2="300" y2="92"/><line x1="0" y1="140" x2="300" y2="140"/></g>' +
+      '<path d="M40 110 L196 110 Q192 116 180 116 L52 116 Q44 116 40 110z" fill="#EAF2FA"/>' +
+      [62, 92, 122, 152].map((x) => '<circle cx="' + x + '" cy="102" r="5" fill="#FF7A59"/><line x1="' + x + '" y1="108" x2="' + (x - 14) + '" y2="128" stroke="#8FA6BF" stroke-width="2" stroke-linecap="round"/>').join('') +
+      '<line x1="246" y1="40" x2="246" y2="150" stroke="#EAF2FA" stroke-width="2"/>' +
+      '<path d="M246 40 h34 v12 h-34z" fill="#EAF2FA"/><path d="M246 40 h8.5 v6 h-8.5z M263 40 h8.5 v6 h-8.5z M254.5 46 h8.5 v6 h-8.5z M271.5 46 h8.5 v6 h-8.5z" fill="#0A1422"/>' +
+      '<path d="M236 30 l10 -16 l10 16z" fill="#2D8A72"/><circle cx="246" cy="12" r="2.6" fill="#FFC857"/></svg>',
+    safe: '<svg viewBox="0 0 300 170" aria-hidden="true">' +
+      '<rect x="108" y="18" width="84" height="146" rx="16" fill="#12233A" stroke="#2A4566" stroke-width="2"/>' +
+      '<rect x="136" y="26" width="28" height="5" rx="2.5" fill="#2A4566"/>' +
+      '<rect x="120" y="44" width="60" height="64" rx="6" fill="#E0323E"/><path d="M150 44 v64 M120 74 h60" stroke="#FFC857" stroke-width="6"/>' +
+      '<path d="M150 44 q-18-16-22-4 q6 8 22 4z M150 44 q18-16 22-4 q-6 8-22 4z" fill="#FFC857"/>' +
+      '<path d="M124 124 h52 M124 136 h36 M124 148 h44" stroke="#1E3653" stroke-width="5" stroke-linecap="round"/>' +
+      '<path d="M206 70 l18 -8 l18 8 v16 q0 18-18 26 q-18-8-18-26z" fill="#3FD0C9"/><path d="M215 86 l6 6 l12-12" fill="none" stroke="#0A1422" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+  };
+
+  function welcomeSlides() {
+    const nm = data.name ? ', ' + esc(data.name) : '';
+    return [
+      { art: 'scull', kicker: 'A present for you', title: 'Merry Christmas' + nm, body: 'This is your own rowing app: your training, ergs and races, all in one place. Here’s a quick look round.' },
+      { art: 'week', kicker: 'Training', title: 'Your week at a glance', body: 'See each day’s sessions with targets and levels, tick them off when they’re done, or paste in your coach’s plan.' },
+      { art: 'erg', kicker: 'Ergo', title: 'Watch the PBs fall', body: 'Log tests and pieces in seconds. Splits per 500m, watts, power curves and every personal best, over time.' },
+      { art: 'race', kicker: 'Racing', title: 'Ready for race day', body: 'Countdowns to the big regattas, a log of every result and crew, and prep for seat races with results by pairing.' },
+      { art: 'safe', kicker: 'All yours', title: 'Kept on your phone', body: 'Your data stays on this phone, nowhere else. Tap Back up now and then to keep a copy safe.' }
+    ];
+  }
+
+  function showWelcome() {
+    if (document.getElementById('welcome')) return;
+    const slides = welcomeSlides();
+    const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let snow = '';
+    if (!reduce) {
+      for (let i = 0; i < 42; i++) {
+        const size = (2 + Math.random() * 4).toFixed(1);
+        snow += '<i style="left:' + (Math.random() * 100).toFixed(1) + '%;width:' + size + 'px;height:' + size + 'px;opacity:' + (0.35 + Math.random() * 0.55).toFixed(2) +
+          ';animation-duration:' + (7 + Math.random() * 9).toFixed(1) + 's,' + (3 + Math.random() * 3).toFixed(1) + 's;animation-delay:-' + (Math.random() * 14).toFixed(1) + 's,-' + (Math.random() * 3).toFixed(1) + 's"></i>';
+      }
+    }
+    const el = document.createElement('div');
+    el.id = 'welcome';
+    el.className = 'welcome';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    el.setAttribute('aria-label', 'Welcome');
+    el.innerHTML = '<div class="wl-snow" aria-hidden="true">' + snow + '</div>' + LIGHTS +
+      '<button type="button" class="wl-skip" data-wl="done">Skip</button>' +
+      '<div class="wl-track">' + slides.map((s, i) =>
+        '<section class="wl-slide" aria-roledescription="slide" aria-label="' + (i + 1) + ' of ' + slides.length + '">' +
+        '<div class="wl-art">' + WL_ART[s.art] + '</div>' +
+        '<div class="wl-text"><div class="caps wl-kicker">' + s.kicker + '</div><h2>' + s.title + '</h2><p>' + s.body + '</p></div></section>').join('') + '</div>' +
+      '<div class="wl-foot"><div class="wl-dots">' + slides.map((_, i) => '<button type="button" class="wl-dot" data-wl="go" data-i="' + i + '" aria-label="Slide ' + (i + 1) + '"></button>').join('') + '</div>' +
+      '<button type="button" class="btn btn-primary wl-next" data-wl="next">Next</button></div>';
+    document.body.appendChild(el);
+    document.body.classList.add('wl-open');
+
+    const track = el.querySelector('.wl-track'), dots = el.querySelectorAll('.wl-dot'), next = el.querySelector('.wl-next');
+    const idx = () => Math.round(track.scrollLeft / track.clientWidth);
+    const go = (i) => track.scrollTo({ left: i * track.clientWidth, behavior: reduce ? 'auto' : 'smooth' });
+    const sync = () => {
+      const i = idx(), last = i >= slides.length - 1;
+      dots.forEach((d, k) => { d.classList.toggle('on', k === i); d.setAttribute('aria-current', k === i ? 'step' : 'false'); });
+      next.textContent = last ? 'Let’s go' : 'Next';
+      next.dataset.wl = last ? 'done' : 'next';
+      el.querySelector('.wl-skip').style.visibility = last ? 'hidden' : 'visible';
+    };
+    track.addEventListener('scroll', () => requestAnimationFrame(sync), { passive: true });
+    el.addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-wl]');
+      if (!b) return;
+      if (b.dataset.wl === 'next') go(idx() + 1);
+      else if (b.dataset.wl === 'go') go(Number(b.dataset.i));
+      else if (b.dataset.wl === 'done') closeWelcome();
+    });
+    el.addEventListener('keydown', (ev) => {
+      if (ev.key === 'ArrowRight') go(Math.min(idx() + 1, slides.length - 1));
+      else if (ev.key === 'ArrowLeft') go(Math.max(idx() - 1, 0));
+      else if (ev.key === 'Escape') closeWelcome();
+    });
+    sync();
+    next.focus({ preventScroll: true });
+  }
+
+  function closeWelcome() {
+    const el = document.getElementById('welcome');
+    if (!el) return;
+    try { localStorage.setItem(WELCOME_SEEN_KEY, '1'); } catch (e) { /* no storage */ }
+    el.classList.add('closing');
+    document.body.classList.remove('wl-open');
+    setTimeout(() => el.remove(), 380);
   }
 
   // ---------- Backup & restore ----------
@@ -1381,6 +1529,12 @@
       case 'mode-real': setMode('real'); break;
       case 'mode-empty': setMode('empty'); break;
       case 'mode-sample': setMode('sample'); break;
+      case 'welcome-off': case 'welcome-once': case 'welcome-always': {
+        const v = a.slice(8); setWelcome(v); settingsSheet();
+        toast(v === 'off' ? 'Welcome slides off' : v === 'once' ? 'Welcome slides will show next open' : 'Welcome slides show every open');
+        break;
+      }
+      case 'welcome-show': closeSheet(); showWelcome(); break;
       case 'backup': backup(); break;
       case 'restore': restoreInput.click(); break;
     }
@@ -1402,6 +1556,7 @@
 
   save();
   render();
+  if (shouldShowWelcome()) showWelcome();
 
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
